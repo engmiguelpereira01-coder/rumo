@@ -18,6 +18,7 @@ No ar em: https://campo.cartogrimengenharia.com.br
 - Navegação até uma coordenada com bússola
 - Uso com receptor GNSS externo (RTK) pelo recurso de local fictício do Android
 - Consulta do CAR pelo número: desenha o imóvel e os problemas no mapa (desmatamento, embargo, APP, sobreposição), explica cada um em linguagem simples, lê em voz alta e traz o perímetro para conferir e ajustar no terreno
+- Exportação do perímetro em shapefile SIRGAS 2000 para cadastro ou retificação no SICAR
 - Ajuste de vértices de perímetros e divisas, arrastando no mapa ou trazendo o vértice até a posição do GPS
 - Funciona sem internet depois da primeira abertura
 

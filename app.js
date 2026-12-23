@@ -1202,7 +1202,7 @@ async function openItem(id) {
       ${f.type !== 'point' ? `<button class="acao" id="iAjus"><span>${IC.poly}</span>Ajustar</button>` : ''}
     </div>
     ${thumbs.length ? `<div class="thumbs">${thumbs.map((u, i) => `<img src="${u}" data-ph="${i}">`).join('')}</div><button class="mini" id="iSaveAll" style="margin-top:6px">Salvar ${thumbs.length > 1 ? 'as fotos' : 'a foto'}</button>` : ''}
-    ${f.type === 'polygon' && !f.app ? `<button class="opt go" id="iMem"><span class="oi">${IC.doc}</span><div><b>Memorial descritivo</b><small>Texto pronto para copiar, com azimutes e confrontantes</small></div></button><button class="opt go" id="iCar"><span class="oi">${IC.novo}</span><div><b>Pré-análise do CAR</b><small>Consulta grátis pelo número do recibo</small></div></button><button class="opt go" id="iRL"><span class="oi">${IC.leaf}</span><div><b>Reserva Legal e APP</b><small>Mínimo exigido e faixas de APP dentro do imóvel</small></div></button>` : ''}${f.type === 'line' || f.type === 'track' ? `<button class="opt go" id="iAPP"><span class="oi">${IC.leaf}</span><div><b>Gerar faixa de APP</b><small>Se esta linha for a margem de um rio</small></div></button>` : ''}${f.type === 'point' ? `<button class="opt go" id="iNasc"><span class="oi">${IC.leaf}</span><div><b>É nascente?</b><small>Gera a APP de 50 m em volta do ponto</small></div></button>` : ''}
+    ${f.type === 'polygon' && !f.app ? `<button class="opt go" id="iMem"><span class="oi">${IC.doc}</span><div><b>Memorial descritivo</b><small>Texto pronto para copiar, com azimutes e confrontantes</small></div></button><button class="opt go" id="iCar"><span class="oi">${IC.novo}</span><div><b>Meu CAR no mapa</b><small>Consulta pelo número e mostra os problemas no mapa</small></div></button><button class="opt go" id="iShp"><span class="oi">${IC.down}</span><div><b>Exportar para o SICAR</b><small>Shapefile do perímetro para cadastro ou retificação</small></div></button><button class="opt go" id="iRL"><span class="oi">${IC.leaf}</span><div><b>Reserva Legal e APP</b><small>Mínimo exigido e faixas de APP dentro do imóvel</small></div></button>` : ''}${f.type === 'line' || f.type === 'track' ? `<button class="opt go" id="iAPP"><span class="oi">${IC.leaf}</span><div><b>Gerar faixa de APP</b><small>Se esta linha for a margem de um rio</small></div></button>` : ''}${f.type === 'point' ? `<button class="opt go" id="iNasc"><span class="oi">${IC.leaf}</span><div><b>É nascente?</b><small>Gera a APP de 50 m em volta do ponto</small></div></button>` : ''}
     <h3>Observação</h3><textarea id="note" placeholder="Ex.: marco de concreto, confrontante João, cerca de arame…">${esc(f.note)}</textarea>
     <div style="height:12px"></div>
     ${f.overlap?.length ? `<div class="warn">Sobrepõe: ${esc(f.overlap.join(', '))}</div><div style="height:8px"></div>` : ''}
@@ -1225,6 +1225,7 @@ async function openItem(id) {
   $('#iRua').onclick = () => { const c = centroDe(f); window.open(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${c[0].toFixed(6)},${c[1].toFixed(6)}`, '_blank'); };
   if ($('#iRL')) $('#iRL').onclick = () => openAmbiental('rl', f.id); if ($('#iAPP')) $('#iAPP').onclick = () => openAmbiental('app', f.id); if ($('#iNasc')) $('#iNasc').onclick = () => openAmbiental('nasc', f.id);
   if ($('#iCar')) $('#iCar').onclick = () => abrirMeuCar();
+  if ($('#iShp')) $('#iShp').onclick = () => exportarSicar(f);
   $('#iDel').onclick = async () => {
     if (!(await ask(`Excluir ${f.name} e suas fotos?`))) return;
     for (const p of f.photos) await DB.del('photos', p);
@@ -2223,6 +2224,67 @@ function editarVertices(f) {
   };
   $('#evOk').onclick = () => fim(true); $('#evCancel').onclick = () => fim(false);
   editV = { f, fim };
+}
+
+
+/* ---------------- shapefile para o SICAR (retificação) ---------------- */
+const PRJ_SIRGAS = 'GEOGCS["GCS_SIRGAS_2000",DATUM["D_SIRGAS_2000",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]';
+function asciiDbf(s, n) { return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '').slice(0, n); }
+function shpPoligono(coords) {
+  // anel externo em sentido horário (regra do shapefile), fechado, em graus SIRGAS 2000 (lon, lat)
+  let pts = coords.map((c) => [c[1], c[0]]);
+  let a2 = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a2 += p[0] * q[1] - q[0] * p[1]; }
+  if (a2 > 0) pts.reverse();
+  pts.push([...pts[0]]);
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  const np = pts.length, conteudo = 44 + 4 + 16 * np, tam = 100 + 8 + conteudo;
+  const cab = (dv, words) => {
+    dv.setInt32(0, 9994); dv.setInt32(24, words); dv.setInt32(28, 1000, true); dv.setInt32(32, 5, true);
+    box.forEach((v, i) => dv.setFloat64(36 + 8 * i, v, true));
+  };
+  const shp = new ArrayBuffer(tam), d = new DataView(shp); cab(d, tam / 2);
+  let o = 100; d.setInt32(o, 1); d.setInt32(o + 4, conteudo / 2); o += 8;
+  d.setInt32(o, 5, true); box.forEach((v, i) => d.setFloat64(o + 4 + 8 * i, v, true));
+  d.setInt32(o + 36, 1, true); d.setInt32(o + 40, np, true); d.setInt32(o + 44, 0, true); o += 48;
+  pts.forEach((p) => { d.setFloat64(o, p[0], true); d.setFloat64(o + 8, p[1], true); o += 16; });
+  const shx = new ArrayBuffer(108), dx = new DataView(shx); cab(dx, 54); dx.setInt32(100, 50); dx.setInt32(104, conteudo / 2);
+  return { shp, shx };
+}
+function dbfUmRegistro(campos) {
+  // campos: [nome, tipo 'C'|'N', tamanho, decimais, valor]
+  const recLen = 1 + campos.reduce((s, c) => s + c[2], 0), hdLen = 32 + 32 * campos.length + 1;
+  const buf = new Uint8Array(hdLen + recLen + 1), dv = new DataView(buf.buffer), hoje = new Date();
+  buf[0] = 3; buf[1] = hoje.getFullYear() - 1900; buf[2] = hoje.getMonth() + 1; buf[3] = hoje.getDate();
+  dv.setUint32(4, 1, true); dv.setUint16(8, hdLen, true); dv.setUint16(10, recLen, true);
+  campos.forEach((c, i) => {
+    const b = 32 + 32 * i; for (let k = 0; k < c[0].length; k++) buf[b + k] = c[0].charCodeAt(k);
+    buf[b + 11] = c[1].charCodeAt(0); buf[b + 16] = c[2]; buf[b + 17] = c[3];
+  });
+  buf[hdLen - 1] = 0x0d;
+  let o = hdLen; buf[o++] = 0x20;
+  for (const c of campos) {
+    let s = c[1] === 'N' ? Number(c[4]).toFixed(c[3]).padStart(c[2]).slice(-c[2]) : asciiDbf(String(c[4] ?? ''), c[2]).padEnd(c[2]);
+    for (let k = 0; k < c[2]; k++) buf[o++] = s.charCodeAt(k);
+  }
+  buf[o] = 0x1a;
+  return buf;
+}
+async function exportarSicar(f) {
+  if (f.type !== 'polygon' || f.coords.length < 3) return toast('Escolha um perímetro (polígono) com pelo menos 3 vértices.');
+  const m = measure(f.coords, true), { shp, shx } = shpPoligono(f.coords);
+  const base = asciiDbf(`${nomeArq()}-${f.name}`, 60).replace(/[^A-Za-z0-9_-]+/g, '_') || 'imovel';
+  const dbf = dbfUmRegistro([['NOME', 'C', 60, 0, f.name], ['AREA_HA', 'N', 16, 4, m.area / 10000], ['PERIM_M', 'N', 16, 2, m.per]]);
+  const z = new JSZip();
+  z.file(`${base}.shp`, shp); z.file(`${base}.shx`, shx); z.file(`${base}.dbf`, dbf); z.file(`${base}.prj`, PRJ_SIRGAS); z.file(`${base}.cpg`, 'ASCII');
+  download(await z.generateAsync({ type: 'blob', mimeType: 'application/zip' }), `${base}-SICAR.zip`);
+  openSheet(`<h2>Arquivo para o SICAR</h2>
+    <p>Baixei o perímetro de <b>${esc(f.name)}</b> como shapefile (${fmt(m.area / 10000, 4)} ha), em coordenadas geográficas SIRGAS 2000, que é o que o SICAR pede.</p>
+    <h3>Como usar na retificação</h3>
+    <p class="s">1. No Módulo de Cadastro do SICAR, abra o cadastro do imóvel para retificar.<br>2. Na etapa Geo, escolha importar o arquivo e selecione o .zip (ou o .shp de dentro dele) como Área do Imóvel.<br>3. Confira as demais camadas (APP, Reserva Legal, uso do solo) antes de gravar e enviar.</p>
+    <div class="warn">Confira as divisas antes de enviar. A retificação precisa de um responsável técnico, e mudanças grandes de área podem ser questionadas pelo órgão.</div>
+    <div style="height:8px"></div><button class="btn wa" id="sxAjuda">${IC.chat} Pedir ajuda com a retificação</button>`);
+  $('#sxAjuda').onclick = () => askQuote(f);
 }
 
 /* --- memorial descritivo preliminar --- */
