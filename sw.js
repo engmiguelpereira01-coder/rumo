@@ -1,12 +1,12 @@
 /* Service worker do Rumo · CARTOGRIM: app offline + cache das imagens de satélite */
-const VERSION = 'cc-v65';
+const VERSION = 'cc-v66';
 const SHELL = [
   './icons/rumo-180-v2.png', './icons/rumo-192-v2.png', './icons/rumo-512-v2.png',
   './icons/icon-maskable-192.png',
   './icons/icon-maskable-512.png',
   './fonts/archivo-latin-wdth-normal.woff2',
   './lib/leaflet-rotate.js',
-  './', 'index.html', 'privacidade.html', 'style.css?v=cc-v65', 'app.js?v=cc-v65', 'manifest.webmanifest',
+  './', 'index.html', 'privacidade.html', 'style.css?v=cc-v66', 'app.js?v=cc-v66', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',

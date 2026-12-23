@@ -58,6 +58,10 @@ Qualquer hospedagem de site estático serve. A CARTOGRIM usa o Cloudflare Pages:
 
 Para usar com outra empresa, edite o bloco `CFG` no começo do `app.js` (nome, WhatsApp, site e Instagram).
 
+## Acessibilidade
+
+O app segue as diretrizes WCAG 2.2 nível AA: zoom liberado, contraste mínimo de 4,5:1 nos textos sobre o mapa, foco visível e navegação por teclado, painéis anunciados como diálogos para leitores de tela, mensagens de status lidas em voz alta pelo leitor e alternativa sem arrastar para mover vértices. A explicação de cada pendência do CAR pode ser ouvida em voz alta. As telas principais passam sem erros na verificação automática do axe-core (regras WCAG 2.0, 2.1 e 2.2 A e AA).
+
 ## Licença
 
 O código do Rumo está sob a licença GNU AGPL 3.0 ou posterior (arquivo `LICENSE`). Você pode usar, estudar, modificar e redistribuir. Quem publicar uma versão modificada, inclusive como serviço na internet, precisa disponibilizar o código dessa versão sob a mesma licença.

@@ -68,12 +68,14 @@ function ask(msg, def) {
   return new Promise((res) => {
     const bg = document.createElement('div'); bg.className = 'dlgbg';
     const isIn = def !== undefined;
-    bg.innerHTML = `<div class="dlg"><p>${esc(msg)}</p>${isIn ? `<input type="text" value="${esc(def)}">` : ''}
+    const volta = document.activeElement;
+    bg.innerHTML = `<div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><p id="dlgMsg">${esc(msg)}</p>${isIn ? `<input type="text" value="${esc(def)}" aria-labelledby="dlgMsg">` : ''}
       <div class="row"><button class="btn alt" data-r="0">Cancelar</button><button class="btn" data-r="1">OK</button></div></div>`;
     document.body.appendChild(bg);
-    const inp = bg.querySelector('input'); if (inp) setTimeout(() => { inp.focus(); inp.select(); }, 50);
+    const inp = bg.querySelector('input'); setTimeout(() => { if (inp) { inp.focus(); inp.select(); } else bg.querySelector('[data-r="1"]').focus(); }, 50);
+    if (inp) inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); bg.querySelector('[data-r="1"]').click(); } };
     bg.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => {
-      const ok = b.dataset.r === '1'; bg.remove();
+      const ok = b.dataset.r === '1'; bg.remove(); try { volta?.focus({ preventScroll: true }); } catch (e) {}
       res(isIn ? (ok ? (inp.value.trim() || def) : null) : ok);
     });
   });
@@ -927,10 +929,26 @@ async function photoURL(id) {
 
 /* ---------------- folhas ---------------- */
 function openSheet(html) {
-  $('#sheetBody').innerHTML = '<button class="sx" aria-label="Fechar" onclick="closeSheet()"><svg class="ph" viewBox="0 0 256 256" aria-hidden="true"><path d="M208.49,191.51a12,12,0,0,1-17,17L128,145,64.49,208.49a12,12,0,0,1-17-17L111,128,47.51,64.49a12,12,0,0,1,17-17L128,111l63.51-63.52a12,12,0,0,1,17,17L145,128Z"/></svg></button>' + html; $('#sheetBody .sx').onclick = closeSheet; $('#sheet').classList.remove('hidden'); $('#sheetBg').classList.remove('hidden');
+  $('#sheetBody').innerHTML = '<button class="sx" aria-label="Fechar" onclick="closeSheet()"><svg class="ph" viewBox="0 0 256 256" aria-hidden="true"><path d="M208.49,191.51a12,12,0,0,1-17,17L128,145,64.49,208.49a12,12,0,0,1-17-17L111,128,47.51,64.49a12,12,0,0,1,17-17L128,111l63.51-63.52a12,12,0,0,1,17,17L145,128Z"/></svg></button>' + html; $('#sheetBody .sx').onclick = closeSheet;
+  const aberta = !$('#sheet').classList.contains('hidden');
+  if (!aberta) closeSheet._volta = document.activeElement;
+  $('#sheet').classList.remove('hidden'); $('#sheetBg').classList.remove('hidden');
   $('#sheet').scrollTop = 0;
+  const h2 = $('#sheetBody h2');
+  if (h2) { h2.id = 'sheetTitulo'; h2.tabIndex = -1; $('#sheet').setAttribute('aria-labelledby', 'sheetTitulo'); setTimeout(() => h2.focus({ preventScroll: true }), 30); }
+  else { $('#sheet').removeAttribute('aria-labelledby'); $('#sheet').setAttribute('aria-label', 'Painel'); }
 }
-function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheetBg').classList.add('hidden'); setTab(S.mode === 'nav' ? 'btnMapa' : null); }
+function closeSheet() {
+  const estava = !$('#sheet').classList.contains('hidden');
+  $('#sheet').classList.add('hidden'); $('#sheetBg').classList.add('hidden'); setTab(S.mode === 'nav' ? 'btnMapa' : null);
+  if (estava && closeSheet._volta && document.body.contains(closeSheet._volta)) { try { closeSheet._volta.focus({ preventScroll: true }); } catch (e) {} }
+  closeSheet._volta = null;
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const d = document.querySelector('.dlgbg [data-r="0"]'); if (d) { d.click(); return; }
+  if (!$('#sheet').classList.contains('hidden')) closeSheet();
+});
 $('#sheetBg').onclick = closeSheet;
 
 /* camadas */
@@ -1085,7 +1103,7 @@ function goTo(lat, lng, label) {
 const TIPO = { point: 'Ponto', line: 'Divisa', polygon: 'Perímetro', track: 'Trilha' };
 const tipoDe = (f) => f.app ? 'APP' : f.type === 'point' && f.cat ? CATS[f.cat][0] : TIPO[f.type];
 /* abas da barra inferior */
-function setTab(t) { ['btnMapa', 'btnList', 'btnTools', 'btnMais'].forEach((id) => $('#' + id)?.classList.toggle('active', id === t)); }
+function setTab(t) { ['btnMapa', 'btnList', 'btnTools', 'btnMais'].forEach((id) => { const b = $('#' + id); if (!b) return; b.classList.toggle('active', id === t); if (id === t) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); }
 /* etapas do trabalho: ligam dados do imóvel, perímetro, coletas e relatório */
 const ETAPA_ACAO = {
   dados: () => openVistForm(),
@@ -1169,7 +1187,7 @@ function openMais() {
   if ($('#mInst')) $('#mInst').onclick = () => $('#btnInstall').click();
 }
 const abaToggle = (id, fn) => () => { if ($('#' + id).classList.contains('active') && !$('#sheet').classList.contains('hidden')) return closeSheet(); fn(); };
-$('#btnList').onclick = abaToggle('btnList', openList); $('#btnLogo').onclick = () => openMais(); document.querySelectorAll('#topbar .cell').forEach((c) => c.onclick = openQualidade); $('#btnTools').onclick = abaToggle('btnTools', openFerramentas); $('#btnMais').onclick = abaToggle('btnMais', openMais);
+$('#btnList').onclick = abaToggle('btnList', openList); $('#btnLogo').onclick = () => openMais(); document.querySelectorAll('#topbar .cell').forEach((c) => { c.onclick = openQualidade; c.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openQualidade(); } }; }); $('#btnTools').onclick = abaToggle('btnTools', openFerramentas); $('#btnMais').onclick = abaToggle('btnMais', openMais);
 const medeNav = () => { const r = $('.nav').getBoundingClientRect(); document.documentElement.style.setProperty('--navh', Math.round(window.innerHeight - r.top) + 'px'); };
 medeNav(); addEventListener('resize', medeNav); setTimeout(medeNav, 500);
 function zoomTo(f) {
@@ -2206,15 +2224,22 @@ function editarVertices(f) {
   const marks = f.coords.map((c, i) => {
     const m = L.marker(c, { icon: ic, draggable: true, keyboard: true, title: `Vértice V${i + 1}` }).addTo(map);
     m.on('drag', () => { f.coords[i] = [m.getLatLng().lat, m.getLatLng().lng]; geom.setLatLngs(f.coords); });
-    m.on('click', async () => {
+    const mover = (ll) => { f.coords[i] = ll; m.setLatLng(ll); geom.setLatLngs(f.coords); };
+    m.on('click', () => {
       const g = S.gps;
-      if (!g) return toast('Sem sinal de GPS para trazer o vértice até você.');
-      if (await ask(`Mover V${i + 1} para onde você está agora (±${accTxt(g.acc)})?`)) { f.coords[i] = [g.lat, g.lng]; m.setLatLng(f.coords[i]); geom.setLatLngs(f.coords); }
+      openSheet(`<h2>Vértice V${i + 1}</h2><p>Escolha como mover este vértice.</p>
+        ${linha('id="vGps"', IC.nav, 'verde', 'Trazer até onde estou', g ? `±${accTxt(g.acc)}` : 'sem GPS')}
+        ${linha('id="vToque"', IC.map, 'azul', 'Tocar no mapa onde ele deve ficar')}`);
+      $('#vGps').onclick = () => { if (!S.gps) return toast('Sem sinal de GPS agora.'); mover([S.gps.lat, S.gps.lng]); closeSheet(); toast(`V${i + 1} movido para a sua posição.`); };
+      $('#vToque').onclick = () => {
+        closeSheet(); toast(`Toque no mapa onde o V${i + 1} deve ficar.`, 6000);
+        map.once('click', (ev) => { if (editV) { mover([ev.latlng.lat, ev.latlng.lng]); toast(`V${i + 1} movido.`); } });
+      };
     });
     return m;
   });
   const bar = document.createElement('div'); bar.className = 'editbar';
-  bar.innerHTML = `<div><b>Ajustando ${esc(f.name)}</b><small>Arraste um vértice, ou ande até o canto certo e toque no vértice para trazê-lo até você.</small></div><button class="mini" id="evCancel">Cancelar</button><button class="mini prim" id="evOk">Concluir</button>`;
+  bar.innerHTML = `<div><b>Ajustando ${esc(f.name)}</b><small>Arraste um vértice, ou toque nele para trazer até você ou escolher o lugar no mapa.</small></div><button class="mini" id="evCancel">Cancelar</button><button class="mini prim" id="evOk">Concluir</button>`;
   document.body.appendChild(bar);
   const fim = async (salvar) => {
     marks.forEach((m) => m.remove()); geom.remove(); bar.remove(); editV = null;
