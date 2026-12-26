@@ -11,27 +11,36 @@ No ar em: https://campo.cartogrimengenharia.com.br
 - Coleta de pontos, divisas, perímetros e trilhas com o GPS do celular, mostrando a precisão de cada leitura
 - Fotos com coordenada, data e direção carimbadas na imagem
 - Área em hectares e perímetro calculados em UTM SIRGAS 2000
-- Faixas de APP de rio e de nascente e cálculo da Reserva Legal por bioma
+- Faixas de APP de rio e de nascente e cálculo da Reserva Legal por bioma, com a regra dos imóveis de até 4 módulos fiscais (art. 67)
 - Importação de KML, KMZ, GeoJSON, CSV e PDF de memorial descritivo
 - Relatório em PDF com planta, tabela de coordenadas, memorial e fotos
 - Calculadora geodésica (conversão de coordenadas, azimute e distância, irradiação, área)
 - Navegação até uma coordenada com bússola
 - Uso com receptor GNSS externo (RTK) pelo recurso de local fictício do Android
 - Consulta do CAR pelo número: desenha o imóvel e os problemas no mapa (desmatamento, embargo, APP, sobreposição), explica cada um em linguagem simples, lê em voz alta e traz o perímetro para conferir e ajustar no terreno
-- Exportação do perímetro em shapefile SIRGAS 2000 para cadastro ou retificação no SICAR
+- Dois modos: o simples abre com "Resolver meu CAR" e "Recebi uma notificação"; o técnico mostra todas as ferramentas. A troca fica em Mais
+- Caminho guiado "Resolver meu CAR": mostra um ponto por vez, com leitura em voz alta, leva o produtor só ao trecho da divisa que entra no CAR do vizinho, compara a linha andada com a do cadastro e gera o arquivo para o SICAR. O app só diz que a linha andada resolve a entrada no vizinho quando a diferença é maior que a margem do GPS (o dobro do erro informado pelo aparelho, no mínimo 5 m no celular); abaixo disso, encaminha a um técnico
+- Quando o CAR está pendente, suspenso ou cancelado no SICAR, o caminho guiado mostra isso, com o nome certo da situação, e explica que o pedido do órgão não aparece nas bases públicas (situação do CAR no SICAR, vinda do motor do Pré-CAR)
+- "Recebi uma notificação do CAR": lê o PDF ou o texto da notificação no próprio aparelho, separa os pedidos por assunto, transforma cada um em tarefas de campo e monta um dossiê do produtor para o técnico responsável, pendência por pendência. Quando a notificação vem no formato em campos (Inconsistência, Detalhamento, Recomendação), lê também as coordenadas de centroide, as áreas, os documentos pedidos e a falta de Reserva Legal. Não lê as imagens anexas. Cada prova aparece como feita, incompleta, não verificada ou não conseguida. O dossiê não é laudo e não responde à notificação
+- Desenho do uso do solo com as classes do CAR (área do imóvel, vegetação nativa, área consolidada, APP, Reserva Legal, uso restrito)
+- Conferência automática antes de enviar: linhas sem cruzamento, área parecida com a do CAR, sobreposição, embargo, desmatamento, Reserva Legal e APP
+- Reanálise na hora: ao mover os vértices, o app mostra se a sobreposição com outro CAR diminuiu ou sumiu
+- Exportação em shapefile SIRGAS 2000, uma camada por classe, para cadastro ou retificação no SICAR
 - Ajuste de vértices de perímetros e divisas, arrastando no mapa ou trazendo o vértice até a posição do GPS
 - Funciona sem internet depois da primeira abertura
 
 ## Como funciona por dentro
 
-É um aplicativo web instalável (PWA), sem servidor e sem banco de dados externo. Os dados ficam no próprio aparelho, no IndexedDB do navegador, e só saem dele quando a pessoa exporta.
+É um aplicativo web instalável (PWA), sem cadastro e sem banco de dados externo. As coletas ficam no próprio aparelho, no IndexedDB do navegador, e só saem dele quando a pessoa exporta ou compartilha. A consulta do CAR é a exceção: envia o número do imóvel ao motor do Pré-CAR, que roda em um servidor da CARTOGRIM e tem o código em https://github.com/engmiguelpereira01-coder/pre-car.
 
 Arquivos principais:
 
 | Arquivo | Para que serve |
 | --- | --- |
 | `index.html` | Estrutura da tela |
-| `app.js` | Toda a lógica do app |
+| `app.js` | Lógica do app |
+| `guia.js` | Caminho guiado do produtor; carrega depois do `app.js` |
+| `dossie.js` | Notificação do CAR, tarefas de campo e dossiê; carrega depois do `guia.js` |
 | `style.css` | Aparência |
 | `sw.js` | Service worker, que guarda o app para uso offline |
 | `manifest.webmanifest` | Dados para instalar na tela inicial |
@@ -54,7 +63,7 @@ Depois abra `http://localhost:8000` no navegador.
 Qualquer hospedagem de site estático serve. A CARTOGRIM usa o Cloudflare Pages:
 
 1. Em Workers & Pages, crie um projeto do tipo Pages e envie a pasta ou o zip.
-2. A cada versão nova, troque o valor de `VERSION` no início de `sw.js` (por exemplo, `cc-v63` para `cc-v64`) e o `?v=` dos links de `style.css` e `app.js` em `index.html`, para os celulares baixarem a versão nova.
+2. A cada versão nova, troque o valor de `VERSION` no início de `sw.js` (por exemplo, `cc-v63` para `cc-v64`) e o `?v=` dos links de `style.css`, `app.js`, `guia.js` e `dossie.js` em `index.html`, para os celulares baixarem a versão nova.
 
 Para usar com outra empresa, edite o bloco `CFG` no começo do `app.js` (nome, WhatsApp, site e Instagram).
 

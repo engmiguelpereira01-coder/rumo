@@ -14,7 +14,7 @@
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/rumo-180-v2.png">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="style.css?v=cc-v66">
+<link rel="stylesheet" href="style.css?v=cc-v78">
 </head>
 <body>
 <div id="map"></div>
@@ -23,8 +23,8 @@
 <header id="topbar" class="topbar">
   <button id="btnLogo" class="tb-logo" aria-describedby="dicaLogo"><b>Rumo</b> <small>CARTOGRIM</small></button>
   <div class="cell" role="button" tabindex="0" aria-describedby="dicaQual"><small id="srcLbl">Precisão</small><b><span id="gpsDot" class="dot"></span><span id="gpsAcc">—</span></b></div>
-  <div class="cell" role="button" tabindex="0" aria-describedby="dicaQual"><small id="altLbl">Altitude</small><b id="gpsAlt">—</b></div>
-  <div class="cell" role="button" tabindex="0" aria-describedby="dicaQual"><small id="exLbl">Fuso</small><b id="exVal">—</b></div>
+  <div class="cell" role="button" tabindex="0" aria-describedby="dicaQual" data-tec><small id="altLbl">Altitude</small><b id="gpsAlt">—</b></div>
+  <div class="cell" role="button" tabindex="0" aria-describedby="dicaQual" data-tec><small id="exLbl">Fuso</small><b id="exVal">—</b></div>
   <button id="btnSearch" class="tb-search" aria-label="Buscar"><svg class="ph" viewBox="0 0 256 256" aria-hidden="true"><path d="M232.49,215.51,185,168a92.12,92.12,0,1,0-17,17l47.53,47.54a12,12,0,0,0,17-17ZM44,112a68,68,0,1,1,68,68A68.07,68.07,0,0,1,44,112Z"/></svg></button>
   <button id="btnInstall" class="hidden" hidden>Instalar</button>
 </header>
@@ -35,6 +35,15 @@
   <div id="actionInfo" class="actioninfo"></div>
   <div id="actionBtns" class="actionbtns"></div>
 </div>
+
+<!-- Caminho guiado do produtor -->
+<button id="btnGuia" class="gchama">Resolver meu CAR</button>
+
+<!-- Início do modo simples: o que o produtor veio fazer -->
+<section id="inicio" class="inicio" aria-label="Início">
+  <div id="inOpcoes"></div>
+  <button id="inVolta" class="btn">Voltar às pendências</button>
+</section>
 
 <!-- Controles do mapa (direita, acima do botão de coletar) -->
 <div class="ctl">
@@ -70,6 +79,9 @@
 <input id="photoInput" type="file" accept="image/*" capture="environment" hidden>
 <input id="galleryInput" type="file" accept="image/jpeg,image/*" multiple hidden>
 <input id="importInput" type="file" hidden>
+<input id="dosFoto" type="file" accept="image/*" capture="environment" hidden>
+<input id="dosDoc" type="file" accept="image/*" multiple hidden>
+<input id="dosPdf" type="file" accept="application/pdf,.pdf" hidden>
 
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
@@ -78,6 +90,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="app.js?v=cc-v66"></script>
+<script src="app.js?v=cc-v78"></script>
+<script src="guia.js?v=cc-v78"></script>
+<script src="dossie.js?v=cc-v78"></script>
 </body>
 </html>

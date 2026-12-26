@@ -2,7 +2,7 @@
  *  Copyright (C) 2026 CARTOGRIM ENGENHARIA. Licença GNU AGPL 3.0 ou posterior (veja LICENSE).
  *  Código-fonte: https://github.com/engmiguelpereira01-coder/rumo */
 /* Rumo · CARTOGRIM — app de campo (PWA)
-   Dados ficam só no aparelho (IndexedDB). Nada é enviado a servidor. */
+   As coletas ficam só no aparelho (IndexedDB). A consulta do CAR envia o número do imóvel ao motor do Pré-CAR. */
 'use strict';
 
 const CFG = {
@@ -46,8 +46,21 @@ const IC = {
 };
 
 /* linha de menu no estilo dos Ajustes do iPhone: ícone branco em quadrado colorido, só o título */
+/* desenhos próprios das pendências, um por assunto */
+const icTraco = (d) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+Object.assign(IC, {
+  agua: icTraco('M12 3.5s6 6.2 6 10.6a6 6 0 0 1-12 0C6 9.700 12 3.500 12 3.500zM9.500 14.500a2.600 2.600 0 0 0 2.400 2.600'),
+  arvore: icTraco('M12 21v-5M12 3l5 6.500h-2.500L19 16H5l4.500-6.500H7z'),
+  toco: icTraco('M6 8v9l-2.500 3h17L18 17V8M18 8c0 1.700-2.700 3-6 3S6 9.700 6 8s2.700-3 6-3 6 1.300 6 3zM11 8h2'),
+  escudo: icTraco('M12 3l7.500 2.800v5.400c0 4.700-3 8-7.500 9.800-4.500-1.800-7.500-5.100-7.500-9.800V5.800z'),
+  feito: icTraco('M5 12.500l4.800 4.800L19 7.500'),
+});
+/* cor em lista só quer dizer situação: verde pronto, azul você faz, laranja falta algo, cinza técnico.
+   O resto dos ícones fica neutro. */
+const SIT = { verde: '#0b6a1f', azul: '#0a62c9', laranja: '#b85c00', cinza: '#5f6b65', vermelho: '#c62828' };
+const icSit = (cor, ic) => `<span class="oi" style="--c:${SIT[cor]}">${cor === 'verde' ? IC.feito : ic}</span>`;
 const COR = { verde: '#0b6a1f', azul: '#0a84ff', laranja: '#ff9500', vermelho: '#ff3b30', roxo: '#5856d6', cinza: '#8e8e93', teal: '#30b0c7', rosa: '#ff2d55', whats: '#25d366', amarelo: '#d4a400' };
-const linha = (id, ic, cor, titulo, valor = '', extra = '') => `<button class="opt go ios" ${id}${extra}><span class="oi" style="--c:${COR[cor] || cor}">${ic}</span><div><b>${titulo}</b></div>${valor ? `<span class="val">${valor}</span>` : ''}</button>`;
+const linha = (id, ic, cor, titulo, valor = '', extra = '') => `<button class="opt go ios" ${id}${extra}><span class="oi"${cor === 'whats' ? ` style="--c:${COR.whats}"` : ''}>${ic}</span><div><b>${titulo}</b></div>${valor ? `<span class="val">${valor}</span>` : ''}</button>`;
 
 /* ---------------- utilidades ---------------- */
 const $ = (s) => document.querySelector(s);
@@ -212,6 +225,7 @@ async function prepararTrabalhos(todas) {
     if (localStorage.getItem('cc_vist')) { localStorage.setItem('cc_vist_' + p.id, localStorage.getItem('cc_vist')); localStorage.removeItem('cc_vist'); }
   }
   if (!l.find((p) => p.id === PJ.atual())) localStorage.setItem('cc_proj', l[0].id);
+  for (const f of todas) if (!f.created) { f.created = f.time || Date.now(); try { await DB.put('features', f); } catch (e) {} }
   for (const f of todas) if (!f.proj) { f.proj = l[0].id; try { await DB.put('features', f); } catch (e) {} }
   return todas.filter((f) => f.proj === PJ.atual());
 }
@@ -253,7 +267,7 @@ async function openTrabalhos() {
   $('#pDel').onclick = async () => {
     if (!(await ask(`Excluir "${PJ.info().nome}" com ${n(cur)} coleta(s) e as fotos? Exporte o KMZ e o PDF antes, se precisar.`))) return;
     for (const f of todas.filter((x) => x.proj === cur)) { for (const ph of f.photos) await DB.del('photos', ph); await DB.del('features', f.id); }
-    localStorage.removeItem('cc_vist_' + cur);
+    localStorage.removeItem('cc_vist_' + cur); await dosLimpar(cur);
     let L2 = PJ.lista().filter((x) => x.id !== cur);
     if (!L2.length) L2 = [{ id: uid(), nome: 'Trabalho 1', cliente: '', criado: Date.now() }];
     PJ.salvar(L2); localStorage.setItem('cc_proj', L2[0].id);
@@ -320,6 +334,16 @@ const overAtivos = new Set(JSON.parse(localStorage.getItem('cc_over') || '["rotu
 overAtivos.forEach((k) => OVER[k] && OVER[k].layer.addTo(map));
 
 const featLayer = L.featureGroup().addTo(map);
+/* classes do CAR para desenhar o uso do solo */
+const CLASSES = {
+  imovel: { nome: 'Área do imóvel', cor: '#ffb300', shp: 'AREA_IMOVEL' },
+  veg: { nome: 'Vegetação nativa', cor: '#2e7d32', shp: 'VEGETACAO_NATIVA' },
+  consolidada: { nome: 'Área consolidada', cor: '#a1887f', shp: 'AREA_CONSOLIDADA' },
+  app: { nome: 'APP', cor: '#1e88e5', shp: 'APP' },
+  rl: { nome: 'Reserva Legal', cor: '#00897b', shp: 'RESERVA_LEGAL' },
+  restrito: { nome: 'Área de uso restrito', cor: '#8e24aa', shp: 'AREA_USO_RESTRITO' },
+};
+const estiloClasse = (k) => { const c = CLASSES[k].cor; return k === 'imovel' ? { color: c, weight: 3, fillColor: c, fillOpacity: 0.08 } : { color: c, weight: 2, fillColor: c, fillOpacity: 0.35, dashArray: k === 'rl' ? '8 5' : null }; };
 const importLayer = L.featureGroup().addTo(map);
 const draftLayer = L.featureGroup().addTo(map);
 let gpsMarker = null, gpsCircle = null, trackLine = null;
@@ -350,6 +374,7 @@ setTimeout(placeAttribution, 300);
 function startGPS() {
   if (!('geolocation' in navigator)) { $('#gpsLL').textContent = 'GPS indisponível neste aparelho'; return; }
   navigator.geolocation.watchPosition(onPos, (e) => {
+    S.gpsErro = Date.now(); if (S.mode === 'guia') guiaPos();
     $('#gpsAcc').textContent = 'sem GPS'; $('#gpsLL').textContent = e.code === 1 ? 'Localização bloqueada' : 'Sem sinal de GPS'; $('#gpsUTM').textContent = e.code === 1 ? 'Permita o acesso à localização. Dá para marcar tocando no mapa.' : '';
   }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
 }
@@ -389,13 +414,13 @@ function renderCard() { const t = cardTexto(); if (!t) return; $('#gpsFmt').text
 })();
 function onPos(p) {
   const { latitude: lat, longitude: lng, accuracy: acc, altitude: alt } = p.coords;
-  S.gps = { lat, lng, acc, alt, altAcc: p.coords.altitudeAccuracy ?? null, time: p.timestamp };
+  S.gps = { lat, lng, acc, alt, altAcc: p.coords.altitudeAccuracy ?? null, time: p.timestamp }; S.gpsVisto = Date.now();
   const u = toUTM(lat, lng);
   renderCard(); $('#gpsUTM').textContent = '';
   $('#gpsAcc').textContent = `±${accTxt(acc)}`;
   $('#gpsAlt').textContent = alt != null ? `${Math.round(alt)} m` : '—';
   $('#altLbl').textContent = S.gps.altAcc != null && alt != null ? `Alt. ±${accTxt(S.gps.altAcc)}` : 'Altitude';
-  $('#srcLbl').textContent = fonteGPS(acc).curta; $('#exVal').textContent = `${u.zone}${u.hemi}`;
+  $('#srcLbl').textContent = modoSimples() ? 'Erro do GPS' : fonteGPS(acc).curta; $('#exVal').textContent = `${u.zone}${u.hemi}`;
   const box = $('#gpsBox'); box.classList.toggle('bad', acc > 15); box.classList.toggle('ok', acc <= 15 && acc >= 1); box.classList.toggle('rtk', acc < 1); const tb = $('#topbar'); tb.classList.toggle('bad', acc > 15); tb.classList.toggle('ok', acc <= 15 && acc >= 1); tb.classList.toggle('rtk', acc < 1);
   if (!gpsMarker) {
     gpsCircle = L.circle([lat, lng], { radius: acc, color: '#2f80ed', weight: 1, fillOpacity: 0.12, interactive: false }).addTo(map);
@@ -406,6 +431,7 @@ function onPos(p) {
     if (S.follow && (S.mode === 'track' || S.mode === 'goto')) map.panTo([lat, lng], { animate: true });
   }
   if (S.tracking) addTrackPoint();
+  if (S.mode === 'guia') guiaPos();
   checkFences(lat, lng);
   if (S.mode === 'point' || S.mode === 'line' || S.mode === 'polygon' || S.mode === 'goto') renderAction();
 }
@@ -473,7 +499,8 @@ function abtn(label, fn, cls = '') {
 function renderAction() {
   const bar = $('#actionBar'), info = $('#actionInfo'), btns = $('#actionBtns');
   btns.innerHTML = '';
-  if (S.mode === 'nav') { bar.classList.add('hidden'); return; }
+  $('#btnGuia').classList.toggle('hidden', S.mode !== 'nav'); $('#inicio').classList.toggle('hidden', S.mode !== 'nav');
+  if (S.mode === 'nav' || S.mode === 'guia') { bar.classList.add('hidden'); return; }
   bar.classList.remove('hidden');
   $('#actionTitle').textContent = { point: 'Coletar ponto', line: 'Desenhar divisa', polygon: 'Desenhar perímetro', track: 'Trilha', goto: `Ir até ${S.target?.label || 'o ponto'}` }[S.mode];
   const acc = S.gps ? `GPS ±${accTxt(S.gps.acc)}` : 'sem GPS';
@@ -694,13 +721,13 @@ async function stopTrack() {
 let wakeLock = null;
 async function requestWakeLock() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch (e) { /* sem suporte */ } }
 function releaseWakeLock() { try { wakeLock?.release(); } catch (e) {} wakeLock = null; }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.tracking) requestWakeLock(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (S.tracking || S.mode === 'guia')) requestWakeLock(); });
 
 /* ---------------- feições ---------------- */
 async function addFeature(f) { S.features.push(f); await DB.put('features', f); drawFeatures(); }
 function featGeom(f) {
   if (f.type === 'point') return L.circleMarker(f.coords[0], { ...STY.point, fillColor: (CATS[f.cat] || CATS.outro)[2] });
-  if (f.type === 'polygon') return L.polygon(f.coords, f.app ? STY.app : STY.polygon);
+  if (f.type === 'polygon') return L.polygon(f.coords, f.app ? STY.app : (f.classe && CLASSES[f.classe] ? estiloClasse(f.classe) : STY.polygon));
   return L.polyline(f.coords, STY[f.type]);
 }
 function featSummary(f) {
@@ -929,6 +956,7 @@ async function photoURL(id) {
 
 /* ---------------- folhas ---------------- */
 function openSheet(html) {
+  document.body.classList.remove('semnav', 'vermapa');
   $('#sheetBody').innerHTML = '<button class="sx" aria-label="Fechar" onclick="closeSheet()"><svg class="ph" viewBox="0 0 256 256" aria-hidden="true"><path d="M208.49,191.51a12,12,0,0,1-17,17L128,145,64.49,208.49a12,12,0,0,1-17-17L111,128,47.51,64.49a12,12,0,0,1,17-17L128,111l63.51-63.52a12,12,0,0,1,17,17L145,128Z"/></svg></button>' + html; $('#sheetBody .sx').onclick = closeSheet;
   const aberta = !$('#sheet').classList.contains('hidden');
   if (!aberta) closeSheet._volta = document.activeElement;
@@ -942,7 +970,7 @@ function closeSheet() {
   const estava = !$('#sheet').classList.contains('hidden');
   $('#sheet').classList.add('hidden'); $('#sheetBg').classList.add('hidden'); setTab(S.mode === 'nav' ? 'btnMapa' : null);
   if (estava && closeSheet._volta && document.body.contains(closeSheet._volta)) { try { closeSheet._volta.focus({ preventScroll: true }); } catch (e) {} }
-  closeSheet._volta = null;
+  closeSheet._volta = null; document.body.classList.remove('semnav'); window.inicioAtualiza?.();
 }
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -1101,7 +1129,7 @@ function goTo(lat, lng, label) {
 
 /* lista de coletas */
 const TIPO = { point: 'Ponto', line: 'Divisa', polygon: 'Perímetro', track: 'Trilha' };
-const tipoDe = (f) => f.app ? 'APP' : f.type === 'point' && f.cat ? CATS[f.cat][0] : TIPO[f.type];
+const tipoDe = (f) => f.app ? 'APP' : f.type === 'polygon' && f.classe && CLASSES[f.classe] ? CLASSES[f.classe].nome : f.type === 'point' && f.cat ? CATS[f.cat][0] : TIPO[f.type];
 /* abas da barra inferior */
 function setTab(t) { ['btnMapa', 'btnList', 'btnTools', 'btnMais'].forEach((id) => { const b = $('#' + id); if (!b) return; b.classList.toggle('active', id === t); if (id === t) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); }
 /* etapas do trabalho: ligam dados do imóvel, perímetro, coletas e relatório */
@@ -1125,8 +1153,8 @@ function etapasHTML(fs, V) {
     { k: 'rel', t: 'Relatório e memorial', ok: !!V.relGerado, s: V.relGerado ? `Gerado em ${new Date(V.relGerado).toLocaleDateString('pt-BR')}` : 'Planta, memorial e fotos em PDF', bt: 'Gerar PDF' },
   ];
   const prox = et.findIndex((e) => !e.ok);
-  const vis = { dados: [IC.clip, 'azul'], perim: [IC.poly, 'verde'], campo: [IC.pin, 'vermelho'], rel: [IC.doc, 'laranja'] };
-  return `<h3>Etapas do trabalho</h3>${et.map((e, i) => `<button class="opt go ios et2 ${e.ok ? 'ok' : ''}" data-et="${e.k}"><span class="oi" style="--c:${COR[vis[e.k][1]]}">${vis[e.k][0]}</span><div><b>${e.t}</b><small>${e.s}</small></div>${e.ok ? '<span class="val feito">Feito</span>' : i === prox ? `<span class="val prox">${e.bt}</span>` : ''}</button>`).join('')}`;
+  const vis = { dados: IC.clip, perim: IC.poly, campo: IC.pin, rel: IC.doc };
+  return `<h3>Etapas do trabalho</h3>${et.map((e, i) => `<button class="opt go ios et2 ${e.ok ? 'ok' : ''}" data-et="${e.k}">${e.ok ? icSit('verde') : `<span class="oi">${vis[e.k]}</span>`}<div><b>${e.t}</b><small>${e.s}</small></div>${e.ok ? '<span class="val feito">Feito</span>' : i === prox ? `<span class="val prox">${e.bt}</span>` : ''}</button>`).join('')}`;
 }
 
 async function openList() {
@@ -1139,11 +1167,10 @@ async function openList() {
     ${etapasHTML(fs, V)}
 `;
   if (fs.length) {
-    h += `<div class="row"><button class="btn" id="bReport">Relatório PDF</button><button class="btn alt" id="bExport">Exportar</button></div>
-          <button class="btn wa" id="bOrc">${IC.chat} Pedir orçamento à CARTOGRIM</button>`;
+    h += `<div class="row"><button class="btn" id="bReport">Relatório PDF</button><button class="btn alt" id="bExport">Exportar</button></div>`;
   } else h += '<p>Nenhuma coleta ainda. Toque no botão + para marcar pontos, desenhar o perímetro ou tirar fotos.</p>';
   for (const f of fs) {
-    h += `<div class="item"><div class="t">${esc(f.name)} <span class="muted" style="color:#7b827f">· ${tipoDe(f)}</span></div>
+    h += `<div class="item"><div class="t">${esc(f.name)} <span class="muted" style="color:#5f6563">· ${tipoDe(f)}</span></div>
       <div class="s">${featSummary(f)}</div><div class="s">${nowStr(new Date(f.created))}${f.photos.length ? ` · ${f.photos.length} foto(s)` : ''}</div>
       <div class="acts"><button data-a="ver" data-id="${f.id}">Ver no mapa</button><button data-a="abrir" data-id="${f.id}">Detalhes</button></div></div>`;
   }
@@ -1154,7 +1181,7 @@ async function openList() {
   });
   $('#bTrab').onclick = openTrabalhos;
   document.querySelectorAll('[data-et]').forEach((b) => b.onclick = () => ETAPA_ACAO[b.dataset.et]());
-  if (fs.length) { $('#bExport').onclick = openExport; $('#bReport').onclick = ETAPA_ACAO.rel; $('#bOrc').onclick = () => askQuote(null); }
+  if (fs.length) { $('#bExport').onclick = openExport; $('#bReport').onclick = ETAPA_ACAO.rel; }
 }
 function openFerramentas() {
   setTab('btnTools');
@@ -1162,33 +1189,50 @@ function openFerramentas() {
     ${linha('id="tCalc"', IC.calc, 'cinza', 'Calculadora geodésica')}
     ${linha('id="tIr"', IC.nav, 'azul', 'Ir até uma coordenada')}
     <h3>Ambiental</h3>
+    ${linha('id="tGuia"', IC.poly, 'verde', 'Resolver meu CAR passo a passo')}
+    ${linha('id="tNot"', IC.clip, 'vermelho', 'Recebi uma notificação do CAR')}
     ${linha('id="tAmb"', IC.leaf, 'verde', 'APP e Reserva Legal')}
     ${linha('id="tCar"', IC.doc, 'laranja', 'Meu CAR no mapa')}
     <h3>Arquivos e equipamento</h3>
     ${linha('id="tImp"', IC.folder, 'azul', 'Abrir KML, KMZ, CSV ou PDF')}
     ${linha('id="tGnss"', IC.ant, 'roxo', 'Receptor GNSS externo')}`);
   $('#tCalc').onclick = () => openCalc(); $('#tIr').onclick = () => openCalc('conv'); $('#tAmb').onclick = () => openAmbiental();
-  $('#tCar').onclick = () => abrirMeuCar(); $('#tImp').onclick = () => $('#importInput').click(); $('#tGnss').onclick = openGNSS;
+  $('#tGuia').onclick = guiaInicio; $('#tNot').onclick = dosInicio; $('#tCar').onclick = () => abrirMeuCar(); $('#tImp').onclick = () => $('#importInput').click(); $('#tGnss').onclick = openGNSS;
+}
+/* modo simples (produtor) ou técnico (todas as ferramentas). Quem já usava o app como profissional começa no técnico.
+   Fotos e pontos tirados para uma notificação não contam como uso profissional. */
+const modoSimples = () => document.body.classList.contains('simples');
+function modoAplica(m) {
+  document.body.classList.toggle('simples', m === 'simples');
+  document.documentElement.style.removeProperty('--navh'); medeNav(); window.inicioAtualiza?.();
+}
+function modoTroca() {
+  const m = modoSimples() ? 'tecnico' : 'simples';
+  try { localStorage.setItem('cc_modo', m); } catch (e) {}
+  closeSheet(); modoAplica(m); toast(m === 'simples' ? 'Modo simples' : 'Modo técnico: todas as ferramentas. Para voltar, abra Mais.', 4500);
 }
 function openMais() {
   setTab('btnMais');
   const inst = !(matchMedia('(display-mode: standalone)').matches || navigator.standalone);
   const P = perfil();
   openSheet(`<h2>Mais</h2>
+    ${linha('id="mModo"', modoSimples() ? IC.calc : IC.poly, '', modoSimples() ? 'Usar o modo técnico' : 'Usar o modo simples')}
     ${linha('id="mPerfil"', IC.user, 'cinza', 'Perfil profissional', esc(P.nome || P.empresa || ''))}
     ${linha('id="mNova"', IC.folder, 'azul', 'Trabalhos', esc((PJ.lista().find((p) => p.id === PJ.atual()) || {}).nome || ''))}
     ${linha('id="mAj"', IC.gear, 'cinza', 'Ajustes')}
     ${inst ? linha('id="mInst"', IC.inst, 'verde', 'Instalar o app') : ''}
     ${linha('id="mOrc"', IC.chat, 'whats', 'Falar com a CARTOGRIM')}
+    ${linha('id="mCod"', IC.doc, 'cinza', 'Código aberto', 'GitHub')}
     <h3>Sobre</h3><p><span class="brand">CARTOGRIM <span>ENGENHARIA</span></span><br>Topografia, georreferenciamento (SIGEF/INCRA), CAR, REURB, usucapião, drone e geoprocessamento em todo o Pará.<br>
     <a href="${CFG.site}" target="_blank">${CFG.site.replace('https://', '')}</a> · ${CFG.instagram} · <a href="privacidade.html" target="_blank">Privacidade</a></p>
-    <div class="warn">Coordenadas de celular têm precisão de metros. Servem para reconhecimento e croqui, não para georreferenciamento, retificação ou demarcação, que exigem levantamento com receptor GNSS e responsável técnico.</div>`);
-  $('#mAj').onclick = openSettings; $('#mPerfil').onclick = openPerfil; $('#mNova').onclick = openTrabalhos; $('#mOrc').onclick = () => askQuote(null);
+    <div class="warn">Coordenadas de celular têm precisão de metros. Servem para reconhecimento, croqui e o CAR, que é autodeclaratório. Não servem para georreferenciamento no SIGEF, retificação de matrícula ou demarcação, que exigem levantamento com receptor GNSS e responsável técnico.</div>`);
+  $('#mModo').onclick = modoTroca; $('#mAj').onclick = openSettings; $('#mPerfil').onclick = openPerfil; $('#mNova').onclick = openTrabalhos; $('#mOrc').onclick = () => askQuote(null);
   if ($('#mInst')) $('#mInst').onclick = () => $('#btnInstall').click();
+  $('#mCod').onclick = () => openSheet(`<h2>Código aberto</h2><p>O Rumo é software livre, publicado pela CARTOGRIM ENGENHARIA sob a licença GNU AGPL 3.0. Qualquer pessoa pode usar, estudar, modificar e redistribuir.</p><p>O nome CARTOGRIM e o logotipo não fazem parte da licença.</p>${linha('id="cdRumo"', IC.doc, 'cinza', 'Código do Rumo')}${linha('id="cdPre"', IC.doc, 'cinza', 'Código do Pré-CAR')}`) || ($('#cdRumo').onclick = () => window.open('https://github.com/engmiguelpereira01-coder/rumo', '_blank'), $('#cdPre').onclick = () => window.open('https://github.com/engmiguelpereira01-coder/pre-car', '_blank'));
 }
 const abaToggle = (id, fn) => () => { if ($('#' + id).classList.contains('active') && !$('#sheet').classList.contains('hidden')) return closeSheet(); fn(); };
 $('#btnList').onclick = abaToggle('btnList', openList); $('#btnLogo').onclick = () => openMais(); document.querySelectorAll('#topbar .cell').forEach((c) => { c.onclick = openQualidade; c.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openQualidade(); } }; }); $('#btnTools').onclick = abaToggle('btnTools', openFerramentas); $('#btnMais').onclick = abaToggle('btnMais', openMais);
-const medeNav = () => { const r = $('.nav').getBoundingClientRect(); document.documentElement.style.setProperty('--navh', Math.round(window.innerHeight - r.top) + 'px'); };
+const medeNav = () => { const n = $('.nav'); if (!n.offsetHeight) return; const r = n.getBoundingClientRect(); document.documentElement.style.setProperty('--navh', Math.round(window.innerHeight - r.top) + 'px'); };
 medeNav(); addEventListener('resize', medeNav); setTimeout(medeNav, 500);
 function zoomTo(f) {
   S.follow = false;
@@ -1221,10 +1265,10 @@ async function openItem(id) {
     </div>
     ${thumbs.length ? `<div class="thumbs">${thumbs.map((u, i) => `<img src="${u}" data-ph="${i}">`).join('')}</div><button class="mini" id="iSaveAll" style="margin-top:6px">Salvar ${thumbs.length > 1 ? 'as fotos' : 'a foto'}</button>` : ''}
     ${f.type === 'polygon' && !f.app ? `<button class="opt go" id="iMem"><span class="oi">${IC.doc}</span><div><b>Memorial descritivo</b><small>Texto pronto para copiar, com azimutes e confrontantes</small></div></button><button class="opt go" id="iCar"><span class="oi">${IC.novo}</span><div><b>Meu CAR no mapa</b><small>Consulta pelo número e mostra os problemas no mapa</small></div></button><button class="opt go" id="iShp"><span class="oi">${IC.down}</span><div><b>Exportar para o SICAR</b><small>Shapefile do perímetro para cadastro ou retificação</small></div></button><button class="opt go" id="iRL"><span class="oi">${IC.leaf}</span><div><b>Reserva Legal e APP</b><small>Mínimo exigido e faixas de APP dentro do imóvel</small></div></button>` : ''}${f.type === 'line' || f.type === 'track' ? `<button class="opt go" id="iAPP"><span class="oi">${IC.leaf}</span><div><b>Gerar faixa de APP</b><small>Se esta linha for a margem de um rio</small></div></button>` : ''}${f.type === 'point' ? `<button class="opt go" id="iNasc"><span class="oi">${IC.leaf}</span><div><b>É nascente?</b><small>Gera a APP de 50 m em volta do ponto</small></div></button>` : ''}
+    ${f.type === 'polygon' && !f.app ? linha('id="iClasse"', IC.poly, 'verde', 'Classe no CAR', f.classe ? CLASSES[f.classe].nome : 'Escolher') : ''}
     <h3>Observação</h3><textarea id="note" placeholder="Ex.: marco de concreto, confrontante João, cerca de arame…">${esc(f.note)}</textarea>
     <div style="height:12px"></div>
     ${f.overlap?.length ? `<div class="warn">Sobrepõe: ${esc(f.overlap.join(', '))}</div><div style="height:8px"></div>` : ''}
-    <button class="btn wa" id="iOrc">${IC.chat} Pedir orçamento com esta coleta</button>
     ${verts}
     <div style="height:14px"></div><button class="btn alt" id="iDel" style="color:#c0392b">Excluir coleta</button>`);
   $('#note').onchange = async (e) => { f.note = e.target.value; await DB.put('features', f); };
@@ -1232,8 +1276,8 @@ async function openItem(id) {
   $('#iNome').onclick = async () => { const n = await ask('Novo nome:', f.name); if (n) { f.name = n; await DB.put('features', f); drawFeatures(); openItem(f.id); } };
   $('#iVer').onclick = () => { closeSheet(); zoomTo(f); };
   $('#iPdf').onclick = () => makeReport([f]);
-  $('#iOrc').onclick = () => askQuote(f);
   if ($('#iAjus')) $('#iAjus').onclick = () => editarVertices(f);
+  if ($('#iClasse')) $('#iClasse').onclick = () => escolherClasse(f);
   document.querySelectorAll('[data-ph]').forEach((im) => im.onclick = () => viewPhoto(f, +im.dataset.ph));
   if ($('#iSaveAll')) $('#iSaveAll').onclick = () => savePhotos(f.photos, f.name);
   $('#iGo').onclick = () => startGoto(f.coords[0][0], f.coords[0][1], f.type === 'point' ? f.name : `${f.name} V1`);
@@ -1682,13 +1726,13 @@ function coordsFromText(t) {
   const imovel = (t.match(/Im[óo]vel\s*:\s*([^:]{3,60}?)\s+(?:Comarca|Propriet|Munic|UF|Matr)/i) || [])[1];
   return { pts: out, zone, south: !norte, imovel };
 }
-async function importPdf(file, nome) {
-  toast('Lendo o PDF…', 2500);
+async function pdfTexto(file) { // texto do PDF, lido no próprio aparelho
   await loadScript(PDFJS + 'pdf.min.js');
   pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js';
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
   let txt = '';
-  for (let i = 1; i <= Math.min(pdf.numPages, 30); i++) {
+  const lidas = Math.min(pdf.numPages, 30);
+  for (let i = 1; i <= lidas; i++) {
     const c = await (await pdf.getPage(i)).getTextContent();
     // junta os pedaços de texto sem criar espaços falsos ("R ua" -> "Rua")
     let prev = null;
@@ -1701,6 +1745,11 @@ async function importPdf(file, nome) {
       if (it.hasEOL) { txt += ' '; prev = null; }
     }
   }
+  return { txt, paginas: pdf.numPages, lidas };
+}
+async function importPdf(file, nome) {
+  toast('Lendo o PDF…', 2500);
+  const { txt } = await pdfTexto(file);
   if (txt.replace(/\s/g, '').length < 30) { toast('Esse PDF é escaneado (imagem), não tem texto para ler as coordenadas.', 6000); return; }
   const r = coordsFromText(txt);
   if (!r.pts.length) { toast('Não encontrei coordenadas UTM (E/N) nesse PDF.', 5000); return; }
@@ -1804,7 +1853,7 @@ function onOrient(e) {
   let h = null;
   if (e.webkitCompassHeading != null) h = e.webkitCompassHeading;
   else if (e.absolute && e.alpha != null) h = 360 - e.alpha;
-  if (h != null) { S.heading = (h + (screen.orientation?.angle || 0)) % 360; if (S.mode === 'goto') renderAction(); if (S.rumo) rumoAplicar(); }
+  if (h != null) { S.heading = (h + (screen.orientation?.angle || 0)) % 360; if (S.mode === 'goto') renderAction(); if (S.mode === 'guia') guiaPos(); if (S.rumo) rumoAplicar(); }
 }
 /* Seguir direção: o mapa gira com a bússola (sem giro por gesto) */
 let orientOn = false, rumoB = 0, rumoRaf = 0;
@@ -1856,7 +1905,7 @@ async function enableCompass() {
 function renderGoto(info, btns) {
   const t = S.target; if (!t) return;
   gotoLine?.remove();
-  if (!S.gps) { info.textContent = 'Aguardando GPS para calcular direção e distância…'; return; }
+  if (!S.gps) { info.textContent = 'Aguardando GPS para calcular direção e distância…'; if (t.volta) btns.append(abtn('Voltar à tarefa', t.volta, 'primary')); return; }
   const a = [S.gps.lat, S.gps.lng], b = [t.lat, t.lng];
   const d = map.distance(a, b), az = bearing(a, b);
   gotoLine = L.polyline([a, b], { color: '#e8a33d', weight: 3, dashArray: '8 6', interactive: false }).addTo(map);
@@ -1866,6 +1915,7 @@ function renderGoto(info, btns) {
     <div><div class="gd">${d < 1000 ? `${fmt(d, d < 100 ? 1 : 0)} m` : `${fmt(d / 1000, 2)} km`}</div>
     <div class="s">Azimute ${dms(az)} · GPS ±${accTxt(S.gps.acc)}</div>
     <div class="s">${perto ? '<b style="color:#1f7a3f">Você chegou (dentro da precisão do GPS)</b>' : S.heading != null ? 'A seta aponta para o ponto' : 'Seta em relação ao norte (ligue a bússola)'}</div></div></div>`;
+  if (t.volta) btns.append(abtn('Voltar à tarefa', t.volta, 'primary'));
   if (!compassOn) btns.append(abtn('Ligar bússola', enableCompass));
   btns.append(abtn('Abrir no Google Maps', () => window.open(`https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lng}`, '_blank')));
   if (perto && navigator.vibrate && !S.target.avisado) { S.target.avisado = true; try { navigator.vibrate([300, 100, 300]); } catch (e) {} }
@@ -2040,8 +2090,7 @@ function abrirPreCar(f) {
       <p class="s">Não tem o número? Abra o Pré-CAR e envie o PDF do recibo do CAR.</p>`}
     <button class="btn alt" id="pcOpen">Só abrir o Pré-CAR</button>
     ${f ? `<p class="s">Área coletada neste perímetro: <b>${area}</b>. Compare com a área declarada no CAR: diferença grande pode indicar retificação.</p>` : ''}
-    <div class="warn">Imóvel sem CAR ou com problema? A CARTOGRIM faz o cadastro e a retificação.</div>
-    <div style="height:8px"></div><button class="btn wa" id="pcOrc">${IC.chat} Pedir orçamento de CAR</button>`);
+    <p class="s">Imóvel sem CAR ou com problema? Procure o órgão ambiental do seu estado, a assistência técnica rural ou um técnico de sua confiança.</p>`);
   const abrir = () => window.open(PRECAR_URL, '_blank');
   const copiar = async (t) => { try { await navigator.clipboard.writeText(t); toast('Número do CAR copiado. É só colar no Pré-CAR.', 3500); } catch (e) {} };
   if ($('#pcCopy')) $('#pcCopy').onclick = async () => { await copiar(car); abrir(); };
@@ -2049,7 +2098,6 @@ function abrirPreCar(f) {
     const n = $('#pcNum').value.trim(); if (n) { const cur = vist(); cur.car = n; saveVist(cur); await copiar(n); } abrir();
   };
   $('#pcOpen').onclick = abrir;
-  $('#pcOrc').onclick = () => askQuote(f);
 }
 
 
@@ -2063,12 +2111,20 @@ const CAR_EXPLICA = {
   desmatamento: 'Tem área desmatada dentro do imóvel depois de julho de 2008. Isso pode exigir a recuperação da área e pode travar crédito rural.',
   embargo: 'Parte do imóvel está embargada por órgão ambiental. Enquanto o embargo existir, essa área não pode ser usada e o banco pode negar crédito.',
   reserva_legal: 'A Reserva Legal está menor que o mínimo que a lei pede. Vai ser preciso recuperar ou compensar a diferença.',
-  app: 'A faixa de mata na beira do rio ou da nascente (APP) pode estar faltando no CAR ou sem vegetação. Vale conferir no terreno.',
+  app: 'Tem rio ou igarapé no imóvel ou encostado nele. A faixa de mata que a lei protege na beira (APP) muda com a largura do rio, e as bases usadas aqui não confirmam essa largura. Confira no terreno se a largura e a faixa do CAR estão certas.',
   sobreposicao: 'O desenho do seu imóvel entra no desenho de outro CAR. Quase sempre se resolve conferindo as divisas no terreno e corrigindo o CAR.',
   areas_protegidas: 'O imóvel encosta ou entra em Unidade de Conservação, Terra Indígena ou assentamento. Isso precisa de orientação técnica.',
-  sigef: 'O imóvel ainda não tem georreferenciamento certificado no INCRA (SIGEF). Ele é exigido para vender, dividir ou financiar.',
+  sigef: 'O imóvel ainda não tem georreferenciamento certificado no INCRA (SIGEF). Pela lei, ele passa a ser exigido para vender ou dividir a terra a partir de 21/10/2029 (Decreto 12.689/2025). Cartório ou banco pode pedir antes.',
 };
-const CAR_STATUS = { critico: ['vermelho', 'Precisa de atenção urgente'], atencao: ['laranja', 'Merece atenção'], ok: ['verde', 'Nada encontrado'] };
+// Reserva Legal em imóvel de até 4 módulos fiscais (Lei 12.651/2012, art. 67), mesma regra do motor do Pré-CAR
+const TXT_ART67 = 'Imóvel de até 4 módulos fiscais: se em 22/07/2008 havia menos vegetação nativa que o percentual da lei, a Reserva Legal é a vegetação que existia nessa data (art. 67). Não pode abrir área nova. Vale se o imóvel já tinha até 4 módulos nessa data.';
+const TXT_ART67_SUPRESSAO = 'Imóvel de até 4 módulos fiscais: a Reserva Legal é a vegetação nativa que existia em 22/07/2008 (art. 67). Mas há sinal de desmatamento depois dessa data ou de embargo. A parte desmatada pode ter de ser recuperada, e o imóvel pode perder essa regra.';
+const imovelPequeno = (res) => { const m = Number(res?.imovel?.modulos_fiscais); return m > 0 && m <= 4; };
+const supressaoDepois2008 = (res) => res?.imovel?.desmatamento_pos_2008_ha > 0 || !!res?.geojson?.embargo;
+// 'suspenso', 'cancelado' ou '' (pendente): vem do resumo do motor, porque a situação do imóvel pode chegar em sigla
+const situacaoGrave = (it) => (/suspenso|cancelado/i.exec(it?.resumo || '')?.[0] || '').toLowerCase();
+const explicaItem = (res, it) => it.id === 'reserva_legal' && imovelPequeno(res) ? (supressaoDepois2008(res) ? TXT_ART67_SUPRESSAO : TXT_ART67) : it.id === 'situacao' && situacaoGrave(it) ? 'Com o CAR suspenso ou cancelado, pode ficar difícil conseguir crédito rural, licença e vender a terra.' : (CAR_EXPLICA[it.id] || it.resumo || '');
+const CAR_STATUS = { critico: ['vermelho', 'Precisa de atenção urgente'], atencao: ['laranja', 'Merece atenção'], ok: ['verde', 'Nada encontrado nas bases'] };
 let carUlt = null, carPdf = null;
 const IC_SOM = '<svg class="ph" viewBox="0 0 256 256"><path d="M160,32.25V223.69a8.29,8.29,0,0,1-3.91,7.18,8,8,0,0,1-9-.56l-65.57-51A4,4,0,0,1,80,176.16V79.84a4,4,0,0,1,1.55-3.15l65.57-51a8,8,0,0,1,10,.16A8.27,8.27,0,0,1,160,32.25ZM60,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H60a4,4,0,0,0,4-4V84A4,4,0,0,0,60,80Zm126.77,20.84a8,8,0,0,0-.72,11.3,24,24,0,0,1,0,31.72,8,8,0,1,0,12,10.58,40,40,0,0,0,0-52.88A8,8,0,0,0,186.74,100.84Zm40.89-26.17a8,8,0,1,0-11.92,10.66,64,64,0,0,1,0,85.34,8,8,0,1,0,11.92,10.66,80,80,0,0,0,0-106.66Z"/></svg>';
 const toastFim = () => { clearTimeout(toast._t); $('#toast').classList.add('hidden'); };
@@ -2083,7 +2139,7 @@ function abrirMeuCar() {
     <input type="text" id="mcNum" value="${esc(car)}" placeholder="PA-1500000-XXXXXXXX…" autocomplete="off" autocapitalize="characters" spellcheck="false">
     <div style="height:10px"></div><button class="btn" id="mcIr">Ver no mapa</button>
     ${carUlt ? `<div style="height:8px"></div><button class="btn alt" id="mcUlt">Abrir a última consulta (${esc(carUlt.imovel?.codigo?.slice(0, 18) || '')}…), funciona sem internet</button>` : ''}
-    <p class="s">A consulta precisa de internet e pode levar até 1 minuto. Os dados vêm de bases públicas (SICAR, INPE, IBAMA, SEMAS, INCRA). É uma pré-análise automática e não substitui a análise do órgão ambiental.</p>
+    <p class="s">A consulta precisa de internet e pode levar até 1 minuto. Os dados vêm de cópias de bases públicas. O resultado mostra quais foram consultadas e a data de cada uma. É uma pré-análise automática e não substitui a análise do órgão ambiental.</p>
     <button class="opt go ios" id="mcSite"><span class="oi" style="--c:#8e8e93">${IC.doc}</span><div><b>Abrir o site do Pré-CAR</b></div></button>`);
   $('#mcIr').onclick = () => consultarCar($('#mcNum').value);
   $('#mcNum').onkeydown = (e) => { if (e.key === 'Enter') consultarCar($('#mcNum').value); };
@@ -2091,11 +2147,11 @@ function abrirMeuCar() {
   $('#mcSite').onclick = () => window.open(PRECAR_URL, '_blank');
 }
 
-async function consultarCar(num) {
+async function consultarCar(num, depois = mostrarCar) {
   const car = (num || '').trim();
   if (car.length < 10) return toast('Confira o número do CAR: ele começa com a sigla do estado, como PA-1500000-…', 5000);
   if (!navigator.onLine) return toast('Sem internet agora. A consulta do CAR precisa de conexão.', 5000);
-  const V = vist(); if (V.car !== car) { V.car = car; saveVist(V); }
+  if (depois === mostrarCar) { const V = vist(); if (V.car !== car) { V.car = car; saveVist(V); } }
   closeSheet(); toast('Consultando o CAR… pode levar até 1 minuto', 60000);
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 100000);
   try {
@@ -2113,7 +2169,7 @@ async function consultarCar(num) {
     const pdf = res.pdf_base64; delete res.pdf_base64;
     carUlt = res; carPdf = pdf || null;
     try { localStorage.setItem('cc_car_ult', JSON.stringify(res)); } catch (e) {}
-    mostrarCar(res, pdf);
+    depois(res, pdf);
   } catch (e) {
     clearTimeout(t);
     toast(e.name === 'AbortError' ? 'A consulta demorou demais. Tente de novo.' : 'Não consegui consultar o CAR. Confira a internet.', 7000);
@@ -2131,12 +2187,23 @@ function carDesenhar(res) {
   }
 }
 
+const alturaInicio = () => (modoSimples() ? $('#inicio').offsetHeight : 40);
 function carZoom(chaves) {
   const grupo = L.featureGroup();
   for (const k of chaves) { const g = carUlt?.geojson?.[k]; if (g) L.geoJSON(g).addTo(grupo); }
-  if (grupo.getLayers().length) { S.follow = false; map.fitBounds(grupo.getBounds(), { padding: [60, 60] }); }
+  if (grupo.getLayers().length) { S.follow = false; map.fitBounds(grupo.getBounds(), { paddingTopLeft: [50, 90], paddingBottomRight: [50, 60 + alturaInicio()] }); }
 }
 
+// De quando são os dados. Servidor antigo não informa: aí só dá para dizer o dia da consulta.
+function basesDe(res) {
+  const br = d => String(d || '').split('-').reverse().join('/');
+  const b = (Array.isArray(res.bases) ? res.bases : []).filter(x => x && x.nome && /^\d{4}-\d\d-\d\d$/.test(x.data));
+  if (!b.length) return `Consulta feita em ${esc(br(res.data))}. As bases públicas podem ser mais antigas que isso.`;
+  const velha = b.reduce((a, x) => x.data < a.data ? x : a);
+  return `Usamos cópias das bases públicas. A mais antiga é de ${esc(br(velha.data))}. O que mudou depois da cópia não aparece aqui.
+    <details class="bases"><summary>Ver a data de cada base</summary><ul>${b.map(x => `<li>${esc(x.nome)}: ${esc(br(x.data))}</li>`).join('')}</ul></details>`;
+}
+const IC_ITEM = { sobreposicao: IC.poly, desmatamento: IC.toco, reserva_legal: IC.arvore, app: IC.agua, areas_protegidas: IC.escudo };
 function mostrarCar(res, pdf) {
   if (pdf === undefined && res === carUlt) pdf = carPdf;
   carDesenhar(res); closeSheet(); carZoom(['imovel']);
@@ -2144,7 +2211,7 @@ function mostrarCar(res, pdf) {
   const legenda = Object.keys(CAR_NOME).filter((k) => res.geojson?.[k]).map((k) => `<span class="mcleg"><i style="background:${CAR_COR[k]}"></i>${CAR_NOME[k]}</span>`).join('');
   const itens = (res.itens || []).map((it) => {
     const s = CAR_STATUS[it.status] || CAR_STATUS.ok;
-    return `<button class="opt go ios et2" data-ci="${esc(it.id)}"><span class="oi" style="--c:${COR[s[0]]}">${it.status === 'ok' ? IC.on : IC.doc}</span><div><b>${esc(it.titulo)}</b><small>${esc(it.resumo || '')}</small></div></button>`;
+    return `<button class="opt go ios et2" data-ci="${esc(it.id)}">${icSit(s[0], IC_ITEM[it.id] || IC.doc)}<div><b>${esc(it.titulo)}</b><small>${esc(it.resumo || '')}</small></div></button>`;
   }).join('');
   setTimeout(() => openSheet(`<h2>Seu CAR</h2>
     <div class="s" style="word-break:break-all">${esc(im.codigo || '')}</div>
@@ -2154,30 +2221,44 @@ function mostrarCar(res, pdf) {
     <h3>O que encontramos</h3>${itens}
     ${res.nao_verificado?.length ? `<p class="s">Não deu para verificar: ${esc(res.nao_verificado.join(', '))}.</p>` : ''}
     <h3>Próximo passo</h3>
-    ${linha('id="mcCorr"', IC.poly, 'verde', 'Corrigir o desenho no terreno')}
+    ${linha('id="mcGuia"', IC.poly, 'verde', 'Resolver passo a passo')}
+    ${linha('id="mcCorr"', IC.pen, 'cinza', 'Ajustar o desenho por conta própria')}
     ${pdf ? linha('id="mcPdf"', IC.down, 'azul', 'Baixar o relatório em PDF') : ''}
-    ${linha('id="mcAjuda"', IC.chat, 'whats', 'Pedir ajuda a um técnico')}
+    ${linha('id="mcAjuda"', IC.chat, 'whats', 'Enviar a um técnico de confiança')}
     ${linha('id="mcLimpa"', IC.trash, 'cinza', 'Tirar do mapa')}
-    <p class="s">Pré-análise automática com dados públicos de ${esc(res.data || '')}. Não substitui a análise do órgão ambiental.</p>`), 350);
+    <div class="s">${basesDe(res)}</div>
+    <p class="s">É uma pré-análise automática. Não substitui a análise do órgão ambiental.</p>`), 350);
   setTimeout(() => {
     document.querySelectorAll('[data-ci]').forEach((b) => b.onclick = () => explicarItemCar(res, b.dataset.ci));
+    $('#mcGuia').onclick = () => guiaAbrir(res);
     $('#mcCorr').onclick = () => carParaColeta(res);
     if ($('#mcPdf')) $('#mcPdf').onclick = () => { const a = document.createElement('a'); a.href = 'data:application/pdf;base64,' + pdf; a.download = `pre-analise-${(im.codigo || 'car').slice(0, 20)}.pdf`; a.click(); };
     $('#mcAjuda').onclick = () => {
-      const txt = `Olá! Consultei meu CAR no app Rumo e preciso de ajuda.\nCAR: ${im.codigo || ''}\nMunicípio: ${im.municipio || ''}\nPendências: ${(res.itens || []).filter((i) => i.status !== 'ok').map((i) => i.titulo).join('; ') || 'nenhuma'}`;
-      window.open(`https://wa.me/${CFG.whatsapp}?text=${encodeURIComponent(txt)}`, '_blank');
+      const txt = `Olá! Consultei meu CAR no app Rumo e preciso de ajuda para entender o resultado.\nCAR: ${im.codigo || ''}\nMunicípio: ${im.municipio || ''}\nPontos para conferir: ${(res.itens || []).filter((i) => i.status !== 'ok').map((i) => i.titulo).join('; ') || 'nenhum'}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank');
     };
     $('#mcLimpa').onclick = () => { carLayer.clearLayers(); closeSheet(); };
   }, 400);
 }
 
+function numeroDoItem(res, id) {
+  const g = res.geojson || {}, im = res.imovel || {};
+  if (id === 'reserva_legal' && im.rl_deficit_ha > 0) return `Faltam ${haTxt(im.rl_deficit_ha)} de Reserva Legal.`;
+  if (id === 'desmatamento' && im.desmatamento_pos_2008_ha > 0) return `São ${haTxt(im.desmatamento_pos_2008_ha)} desmatados depois de 2008.`;
+  if (id === 'embargo' && g.embargo) return `A área embargada tem ${haTxt(areaGeoHa(g.embargo))}.`;
+  if (id === 'sobreposicao' && g.sobreposicao) return `A parte que entra no outro CAR tem cerca de ${haTxt(areaGeoHa(g.sobreposicao))}.`;
+  if (id === 'app' && g.app_estimada) return `A faixa de APP estimada soma pelo menos ${haTxt(areaGeoHa(g.app_estimada))}.`;
+  return '';
+}
 function explicarItemCar(res, id) {
   const it = (res.itens || []).find((i) => i.id === id); if (!it) return;
+  const num = it.status === 'ok' ? '' : numeroDoItem(res, id);
   const s = CAR_STATUS[it.status] || CAR_STATUS.ok;
   const camadas = (CAR_CAMADA_DO_ITEM[id] || []).filter((k) => res.geojson?.[k]);
   openSheet(`<h2>${esc(it.titulo)}</h2>
     <div class="mcres"><span class="mcdot" style="background:${COR[s[0]]}"></span><b>${s[1]}</b></div>
-    <p>${esc(it.status === 'ok' ? 'Nesta verificação não encontramos problema.' : (CAR_EXPLICA[id] || it.resumo || ''))}</p>
+    <p>${esc(it.status === 'ok' ? 'Não encontramos problema nas bases públicas consultadas. Pode haver algo que elas não mostram.' : explicaItem(res, it))}</p>
+    ${num ? `<p><b>${esc(num)}</b></p>` : ''}
     ${it.resumo ? `<p class="s">${esc(it.resumo)}</p>` : ''}
     ${(it.detalhes || []).length ? `<h3>Detalhes</h3>${it.detalhes.map((d) => `<p class="s">${esc(d)}</p>`).join('')}` : ''}
     ${it.servico ? `<h3>Como resolver</h3><p>${esc(it.servico)}</p>` : ''}
@@ -2185,7 +2266,7 @@ function explicarItemCar(res, id) {
     ${linha('id="ciLer"', IC_SOM, 'roxo', 'Ouvir esta explicação')}
     ${linha('id="ciVolta"', IC.doc, 'cinza', 'Voltar ao resumo')}`);
   if ($('#ciMapa')) $('#ciMapa').onclick = () => { closeSheet(); carZoom(camadas); };
-  $('#ciLer').onclick = () => falar(`${it.titulo}. ${it.status === 'ok' ? 'Nada encontrado.' : (CAR_EXPLICA[id] || it.resumo || '')} ${it.servico ? 'Como resolver: ' + it.servico : ''}`);
+  $('#ciLer').onclick = () => falar(`${it.titulo}. ${it.status === 'ok' ? 'Nada encontrado nas bases públicas consultadas.' : explicaItem(res, it)} ${num} ${it.servico ? 'Como resolver: ' + it.servico : ''}`);
   $('#ciVolta').onclick = () => mostrarCar(res);
 }
 
@@ -2208,7 +2289,7 @@ async function carParaColeta(res) {
   let coords = polys[0];
   if (coords.length > 2 && coords[0][0] === coords.at(-1)[0] && coords[0][1] === coords.at(-1)[1]) coords = coords.slice(0, -1);
   const cod = res.imovel?.codigo || 'CAR';
-  const f = { id: uid(), type: 'polygon', name: `CAR ${cod.slice(0, 10)}`, coords, photos: [], note: `Desenho importado do CAR ${cod} (SICAR) para conferência em campo.`, origem: 'CAR (SICAR)', time: Date.now(), proj: PJ.atual() };
+  const f = { id: uid(), type: 'polygon', name: `CAR ${cod.slice(0, 10)}`, coords, photos: [], note: `Desenho importado do CAR ${cod} (SICAR) para conferência em campo.`, origem: 'CAR (SICAR)', classe: 'imovel', created: Date.now(), proj: PJ.atual() };
   await addFeature(f);
   toast(polys.length > 1 ? 'Perímetro do CAR adicionado (o maior dos polígonos). Toque em Ajustar para mover os vértices.' : 'Perímetro do CAR adicionado às coletas. Toque em Ajustar para mover os vértices.', 6000);
   openItem(f.id);
@@ -2217,14 +2298,15 @@ async function carParaColeta(res) {
 /* ---------------- ajustar vértices no terreno ---------------- */
 let editV = null;
 function editarVertices(f) {
-  closeSheet(); zoomTo(f);
+  closeSheet(); S.follow = false; toastFim(); document.body.classList.add('editando');
   const orig = f.coords.map((c) => [...c]);
   const geom = (f.type === 'polygon' ? L.polygon : L.polyline)(f.coords, { color: '#ffd60a', weight: 3, fillOpacity: 0.12, dashArray: '6 4' }).addTo(map);
   const ic = L.divIcon({ className: 'vhandle', iconSize: [22, 22] });
   const marks = f.coords.map((c, i) => {
     const m = L.marker(c, { icon: ic, draggable: true, keyboard: true, title: `Vértice V${i + 1}` }).addTo(map);
     m.on('drag', () => { f.coords[i] = [m.getLatLng().lat, m.getLatLng().lng]; geom.setLatLngs(f.coords); });
-    const mover = (ll) => { f.coords[i] = ll; m.setLatLng(ll); geom.setLatLngs(f.coords); };
+    m.on('dragend', () => atualiza());
+    const mover = (ll) => { f.coords[i] = ll; m.setLatLng(ll); geom.setLatLngs(f.coords); atualiza(); };
     m.on('click', () => {
       const g = S.gps;
       openSheet(`<h2>Vértice V${i + 1}</h2><p>Escolha como mover este vértice.</p>
@@ -2239,12 +2321,22 @@ function editarVertices(f) {
     return m;
   });
   const bar = document.createElement('div'); bar.className = 'editbar';
-  bar.innerHTML = `<div><b>Ajustando ${esc(f.name)}</b><small>Arraste um vértice, ou toque nele para trazer até você ou escolher o lugar no mapa.</small></div><button class="mini" id="evCancel">Cancelar</button><button class="mini prim" id="evOk">Concluir</button>`;
-  document.body.appendChild(bar);
+  bar.innerHTML = `<b>Ajustar o desenho</b><p>Arraste um canto amarelo. Ou toque nele para escolher o lugar.</p><p id="evSit" role="status" aria-live="polite"></p><div class="row"><button class="btn alt" id="evCancel">Cancelar</button><button class="btn" id="evOk">Concluir</button></div>`;
+  document.body.appendChild(bar); document.documentElement.style.setProperty('--edh', bar.offsetHeight + 'px');
+  map.fitBounds(L.latLngBounds(f.coords), { paddingTopLeft: [40, 90], paddingBottomRight: [40, bar.offsetHeight + 50], animate: false });
+  const sit0 = f.type === 'polygon' ? situacaoCar(f) : null;
+  const atualiza = () => {
+    if (f.type !== 'polygon') return;
+    const ar = measure(f.coords, true).area / 10000, s = situacaoCar(f), partes = [`Área: ${haTxt(ar)}`];
+    if (s) partes.push(s.sobreposicao < 0.05 ? (s.naoVisto ? 'Sobreposição não verificada' : sit0.sobreposicao >= 0.05 ? 'Sobreposição resolvida' : 'Sem sobreposição') : `Sobreposição: ${haTxt(s.sobreposicao)}${sit0.sobreposicao >= 0.05 ? ` (antes ${haTxt(sit0.sobreposicao)})` : ''}`);
+    if (cruzamentos(f.coords)) partes.push('Linhas cruzando');
+    $('#evSit').textContent = partes.join(' · ');
+  };
+  atualiza(); document.documentElement.style.setProperty('--edh', bar.offsetHeight + 'px');
   const fim = async (salvar) => {
-    marks.forEach((m) => m.remove()); geom.remove(); bar.remove(); editV = null;
+    marks.forEach((m) => m.remove()); geom.remove(); bar.remove(); document.body.classList.remove('editando'); editV = null;
     if (!salvar) f.coords = orig;
-    else { await DB.put('features', f); toast(`${f.name}: ${featSummary(f)}`, 5000); }
+    else { await DB.put('features', f); toast(`${f.name}: ${featSummary(f)}`, 5000); if (f.type === 'polygon' && carUlt) setTimeout(() => mostrarConferencia(f), 400); }
     drawFeatures();
   };
   $('#evOk').onclick = () => fim(true); $('#evCancel').onclick = () => fim(false);
@@ -2252,9 +2344,193 @@ function editarVertices(f) {
 }
 
 
+
+/* ---------------- classe no CAR, conferência e reanálise ---------------- */
+function escolherClasse(f) {
+  openSheet(`<h2>Classe no CAR</h2><p>O que este polígono representa no cadastro? A cor no mapa muda conforme a classe.</p>
+    ${Object.entries(CLASSES).map(([k, c]) => `<button class="opt go ios" data-cl="${k}"><span class="oi" style="--c:${c.cor}">${IC.poly}</span><div><b>${c.nome}</b></div>${f.classe === k ? '<span class="val">Atual</span>' : ''}</button>`).join('')}`);
+  document.querySelectorAll('[data-cl]').forEach((b) => b.onclick = async () => { f.classe = b.dataset.cl; await DB.put('features', f); drawFeatures(); openItem(f.id); });
+}
+
+// geometria: sobreposição entre desenho e GeoJSON
+function poligonosGeo(g) { if (!g) return []; if (g.type === 'Polygon') return [g.coordinates]; if (g.type === 'MultiPolygon') return g.coordinates; if (g.type === 'FeatureCollection') return g.features.flatMap((ft) => poligonosGeo(ft.geometry)); if (g.type === 'Feature') return poligonosGeo(g.geometry); if (g.type === 'GeometryCollection') return g.geometries.flatMap(poligonosGeo); return []; }
+// alturas em que o desenho cruza as linhas da outra geometria
+function cruzaY(anel, pol, ys, y0, y1) {
+  for (let i = 0, j = anel.length - 1; i < anel.length; j = i++) {
+    const [ax, ay] = anel[j], bx = anel[i][0] - ax, by = anel[i][1] - ay;
+    const xa = Math.min(ax, ax + bx), xb = Math.max(ax, ax + bx), ya = Math.min(ay, ay + by), yb = Math.max(ay, ay + by);
+    for (const r of pol) for (let m = 0, n = r.length - 1; m < r.length; n = m++) {
+      const p = r[n], q = r[m];
+      if (Math.max(p[0], q[0]) < xa || Math.min(p[0], q[0]) > xb || Math.max(p[1], q[1]) < ya || Math.min(p[1], q[1]) > yb) continue;
+      const dx = q[0] - p[0], dy = q[1] - p[1], den = bx * dy - by * dx; if (!den) continue;
+      const t = ((p[0] - ax) * dy - (p[1] - ay) * dx) / den, u = ((p[0] - ax) * by - (p[1] - ay) * bx) / den;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) { const y = ay + t * by; if (y > y0 && y < y1) ys.push(y); }
+    }
+  }
+}
+// área comum entre o desenho e outra geometria: soma faixas horizontais entre vértices e cruzamentos
+function sobreposicaoHa(coords, geo) {
+  const outros = poligonosGeo(geo); if (!outros.length || coords.length < 3) return 0;
+  const meu = [coords.map((c) => [c[1], c[0]])];
+  const faixaY = (an) => an[0].reduce((b, p) => [Math.min(b[0], p[1]), Math.max(b[1], p[1])], [Infinity, -Infinity]);
+  const cortes = (aneis, y) => {
+    const xs = [];
+    for (const r of aneis) for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y)) xs.push(r[j][0] + (r[i][0] - r[j][0]) * (y - r[j][1]) / (r[i][1] - r[j][1]));
+    return xs.sort((p, q) => p - q);
+  };
+  const a = faixaY(meu); let total = 0;
+  for (const pol of outros) {
+    const b = faixaY(pol), y0 = Math.max(a[0], b[0]), y1 = Math.min(a[1], b[1]);
+    if (!(y1 > y0)) continue;
+    const ys = [y0, y1];
+    for (let k = 1; k < 50; k++) ys.push(y0 + (y1 - y0) * k / 50);
+    cruzaY(meu[0], pol, ys, y0, y1);
+    for (const r of [...meu, ...pol]) for (const p of r) if (p[1] > y0 && p[1] < y1) ys.push(p[1]);
+    ys.sort((p, q) => p - q);
+    for (let k = 1; k < ys.length; k++) {
+      const dy = ys[k] - ys[k - 1]; if (dy < 1e-10) continue;
+      const y = (ys[k] + ys[k - 1]) / 2, u = cortes(meu, y), v = cortes(pol, y); let w = 0, p = 0, q = 0;
+      while (p + 1 < u.length && q + 1 < v.length) {
+        w += Math.max(0, Math.min(u[p + 1], v[q + 1]) - Math.max(u[p], v[q]));
+        if (u[p + 1] < v[q + 1]) p += 2; else q += 2;
+      }
+      total += w * dy * Math.cos(y * Math.PI / 180);
+    }
+  }
+  return total * 111320 * 110540 / 10000;
+}
+function areaGeoHa(geo) { return poligonosGeo(geo).reduce((s, pol) => s + Math.max(0, measure(pol[0].map((c) => [c[1], c[0]]), true).area - pol.slice(1).reduce((t, r) => t + measure(r.map((c) => [c[1], c[0]]), true).area, 0)), 0) / 10000; }
+function cruzamentos(coords) {
+  const n = coords.length, p = coords.map((c) => [c[1], c[0]]);
+  const ori = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  let k = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    if (j === i + 1 || (i === 0 && j === n - 1)) continue;
+    const a = p[i], b = p[(i + 1) % n], c = p[j], d = p[(j + 1) % n];
+    if (ori(a, b, c) * ori(a, b, d) < 0 && ori(c, d, a) * ori(c, d, b) < 0) k++;
+  }
+  return k;
+}
+const haTxt = (v) => `${fmt(v, v < 10 ? 2 : 1)} ha`;
+
+// situação do perímetro frente à última consulta do CAR (usada no ajuste e na conferência)
+function situacaoCar(f) {
+  if (!carUlt || f.type !== 'polygon') return null;
+  const g = carUlt.geojson || {}, c = carUlt.conferencia, r = {};
+  // o motor novo manda os vizinhos inteiros numa faixa em volta do imóvel; o antigo, só o trecho dentro do desenho original
+  const meu = { type: 'Polygon', coordinates: [f.coords.map((p) => [p[1], p[0]])] }, propria = sobreposicaoHa(f.coords, meu);
+  const area = measure(f.coords, true).area / 10000, folga = Math.max(0.05, area * 0.005);
+  const ajuste = propria > 0 ? area / propria : 1, foraDe = (geo) => Math.max(0, propria - sobreposicaoHa(f.coords, geo)) * ajuste;
+  r.sobreposicao = sobreposicaoHa(f.coords, c ? c.vizinhos : g.sobreposicao) * ajuste;
+  r.naoVisto = foraDe(c ? c.area : g.imovel); if (r.naoVisto <= folga) r.naoVisto = 0;
+  r.areaNova = foraDe(g.imovel); if (r.areaNova <= folga) r.areaNova = 0;
+  r.mesmoImovel = r.areaNova < area * 0.99;
+  if (g.embargo) r.embargo = sobreposicaoHa(f.coords, g.embargo);
+  if (g.desmatamento) r.desmatamento = sobreposicaoHa(f.coords, g.desmatamento);
+  return r;
+}
+
+function conferencia(f) {
+  const m = measure(f.coords, true), areaHa = m.area / 10000, itens = [];
+  const add = (st, titulo, txt) => itens.push({ st, titulo, txt });
+  add(f.coords.length >= 3 && areaHa > 0 ? 'ok' : 'critico', 'Polígono fechado', f.coords.length >= 3 ? `${f.coords.length} vértices e ${haTxt(areaHa)}.` : 'São precisos pelo menos 3 vértices.');
+  const k = cruzamentos(f.coords);
+  add(k ? 'critico' : 'ok', 'Linhas sem cruzamento', k ? `O desenho cruza ${k === 1 ? 'uma vez' : k + ' vezes'} sobre ele mesmo (forma de "8"). O SICAR recusa. Ajuste a ordem ou a posição dos vértices.` : 'Nenhuma linha do perímetro cruza outra.');
+  const ref = carUlt?.imovel?.area_ha;
+  if (ref) {
+    const dif = (areaHa - ref) / ref * 100;
+    add(Math.abs(dif) <= 5 ? 'ok' : 'atencao', 'Área parecida com a do CAR', `CAR: ${haTxt(ref)}. Desenho: ${haTxt(areaHa)} (${dif >= 0 ? '+' : ''}${fmt(dif, 1)}%). ${Math.abs(dif) > 5 ? 'Diferença grande costuma pedir justificativa e documento do imóvel.' : ''}`);
+  } else add('atencao', 'Área parecida com a do documento', 'Sem consulta do CAR para comparar. Confira com a área da matrícula ou do título.');
+  const s = situacaoCar(f);
+  if (s) {
+    const ruido = s.sobreposicao / areaHa <= 0.01, faltou = s.naoVisto ? ` Não deu para verificar ${haTxt(s.naoVisto)} do desenho, que ficam fora da área consultada.` : '';
+    if (s.sobreposicao >= 0.05 && !ruido) add('atencao', 'Sobreposição com outro CAR', `O desenho entra ${haTxt(s.sobreposicao)} em outro CAR. Confira a divisa com o vizinho.${faltou}`);
+    else if (s.naoVisto) add('atencao', 'Sobreposição não verificada', `${faltou.trim()} Pode haver outro CAR ali: confira a divisa na camada de imóveis do CAR.`);
+    else add('ok', 'Sem sobreposição relevante com outro CAR', s.sobreposicao >= 0.05 ? `Entra ${haTxt(s.sobreposicao)} em outro CAR, menos de 1% do imóvel. Costuma ser diferença de desenho.` : 'O desenho não entra em outro imóvel na base consultada.');
+    if (s.areaNova && s.mesmoImovel) add('atencao', 'Área nova no desenho', `${haTxt(s.areaNova)} estão fora do desenho original do CAR. Embargo e desmatamento não foram verificados nessa parte.`);
+    if (s.embargo !== undefined && s.embargo >= 0.05) add('atencao', 'Área embargada dentro do imóvel', `${haTxt(s.embargo)} de embargo dentro do desenho. Corrigir o perímetro não tira o embargo: isso se resolve no órgão que embargou.`);
+    if (s.desmatamento !== undefined && s.desmatamento >= 0.05) add('atencao', 'Desmatamento após 2008', `${haTxt(s.desmatamento)} dentro do desenho. Pode exigir recuperação da área (PRA).`);
+  }
+  conferenciaGuia(f, add);
+  const doTrab = S.features.filter((x) => x.type === 'polygon' && x.id !== f.id && (x.proj || null) === (f.proj || null));
+  const soma = (cl) => doTrab.filter((x) => x.classe === cl || (cl === 'app' && x.app)).reduce((t, x) => t + measure(x.coords, true).area / 10000, 0);
+  const rl = soma('rl'), app = soma('app'), veg = soma('veg');
+  const peq = s && s.mesmoImovel && imovelPequeno(carUlt), suprimiu = peq && supressaoDepois2008(carUlt);
+  if (rl > 0) {
+    const pc = rl / areaHa * 100;
+    if (peq) add(suprimiu ? 'atencao' : 'ok', 'Reserva Legal desenhada', `${haTxt(rl)}, ${fmt(pc, 1)}% do imóvel. ${suprimiu ? TXT_ART67_SUPRESSAO : TXT_ART67}`);
+    else add(pc >= 80 ? 'ok' : 'atencao', 'Reserva Legal desenhada', `${haTxt(rl)}, ${fmt(pc, 1)}% do imóvel. Em área de floresta na Amazônia Legal a lei pede 80%; com zoneamento (ZEE) pode cair para 50%. ${carUlt?.imovel?.modulos_fiscais && s?.mesmoImovel ? '' : 'Imóvel de até 4 módulos fiscais tem regra própria (art. 67). '}Confira a regra do seu município.`);
+  } else if (carUlt?.imovel?.rl_deficit_ha > 0) add('atencao', 'Reserva Legal', `A consulta indica que faltam ${haTxt(carUlt.imovel.rl_deficit_ha)} de Reserva Legal. Desenhe a RL com a classe "Reserva Legal".`);
+  else if (peq) add('atencao', 'Reserva Legal', `Nenhum polígono marcado como Reserva Legal neste trabalho. ${suprimiu ? TXT_ART67_SUPRESSAO : TXT_ART67} Se havia vegetação nessa data, desenhe e marque a classe.`);
+  else add('atencao', 'Reserva Legal', 'Nenhum polígono marcado como Reserva Legal neste trabalho. Se for cadastrar a RL, desenhe e marque a classe.');
+  add(app > 0 ? 'ok' : 'atencao', 'APP de rios e nascentes', app > 0 ? `${haTxt(app)} de APP marcada neste trabalho.` : 'Nenhuma APP marcada. Se houver rio, igarapé ou nascente no imóvel, gere a faixa de APP pela margem.');
+  if (veg > 0) add('ok', 'Vegetação nativa', `${haTxt(veg)} marcada.`);
+  return itens;
+}
+
+function mostrarConferencia(f) {
+  toastFim();
+  const itens = conferencia(f), nCrit = itens.filter((i) => i.st === 'critico').length, nAt = itens.filter((i) => i.st === 'atencao').length;
+  const st = nCrit ? CAR_STATUS.critico : nAt ? CAR_STATUS.atencao : CAR_STATUS.ok;
+  openSheet(`<h2>Conferir antes de enviar</h2>
+    <div class="mcres"><span class="mcdot" style="background:${COR[st[0]]}"></span><b>${nCrit ? `${nCrit} ${nCrit > 1 ? 'erros impedem' : 'erro impede'} o envio` : nAt ? `Pode exportar. ${nAt} ${nAt > 1 ? 'pontos merecem' : 'ponto merece'} atenção` : 'Tudo certo para exportar'}</b></div>
+    ${itens.map((i) => `<div class="chk"><span class="mcdot" style="background:${COR[CAR_STATUS[i.st][0]]}"></span><div><b>${esc(i.titulo)}</b><small>${esc(i.txt)}</small></div></div>`).join('')}
+    <div style="height:10px"></div>
+    ${nCrit ? linha('id="cfAjus"', IC.poly, 'verde', 'Ajustar o desenho') : ''}
+    ${linha('id="cfExp"', IC.down, nCrit ? 'cinza' : 'azul', nCrit ? 'Exportar mesmo assim' : 'Exportar para o SICAR')}
+    ${linha('id="cfLer"', IC_SOM, 'roxo', 'Ouvir a conferência')}
+    <p class="s">Conferência automática feita no celular, sem internet. Não substitui a análise do órgão ambiental.</p>`);
+  if ($('#cfAjus')) $('#cfAjus').onclick = () => editarVertices(f);
+  $('#cfExp').onclick = () => exportarSicar(f, true);
+  $('#cfLer').onclick = () => falar(itens.map((i) => `${i.titulo}. ${i.txt}`).join(' '));
+  document.body.classList.add('semnav');
+}
+
 /* ---------------- shapefile para o SICAR (retificação) ---------------- */
 const PRJ_SIRGAS = 'GEOGCS["GCS_SIRGAS_2000",DATUM["D_SIRGAS_2000",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]';
 function asciiDbf(s, n) { return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '').slice(0, n); }
+function shpPoligonos(lista) {
+  const recs = lista.map((coords) => {
+    let pts = coords.map((c) => [c[1], c[0]]);
+    let a2 = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a2 += p[0] * q[1] - q[0] * p[1]; }
+    if (a2 > 0) pts.reverse();
+    pts.push([...pts[0]]);
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    return { pts, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], bytes: 44 + 4 + 16 * pts.length };
+  });
+  const box = recs.reduce((b, r) => [Math.min(b[0], r.box[0]), Math.min(b[1], r.box[1]), Math.max(b[2], r.box[2]), Math.max(b[3], r.box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+  const tam = 100 + recs.reduce((s, r) => s + 8 + r.bytes, 0), tamx = 100 + 8 * recs.length;
+  const cab = (dv, words) => { dv.setInt32(0, 9994); dv.setInt32(24, words); dv.setInt32(28, 1000, true); dv.setInt32(32, 5, true); box.forEach((v, i) => dv.setFloat64(36 + 8 * i, v, true)); };
+  const shp = new ArrayBuffer(tam), d = new DataView(shp), shx = new ArrayBuffer(tamx), dx = new DataView(shx);
+  cab(d, tam / 2); cab(dx, tamx / 2);
+  let o = 100;
+  recs.forEach((r, n) => {
+    dx.setInt32(100 + 8 * n, o / 2); dx.setInt32(104 + 8 * n, r.bytes / 2);
+    d.setInt32(o, n + 1); d.setInt32(o + 4, r.bytes / 2); o += 8;
+    d.setInt32(o, 5, true); r.box.forEach((v, i) => d.setFloat64(o + 4 + 8 * i, v, true));
+    d.setInt32(o + 36, 1, true); d.setInt32(o + 40, r.pts.length, true); d.setInt32(o + 44, 0, true); o += 48;
+    r.pts.forEach((p) => { d.setFloat64(o, p[0], true); d.setFloat64(o + 8, p[1], true); o += 16; });
+  });
+  return { shp, shx };
+}
+function dbfRegistros(campos, linhas) {
+  const recLen = 1 + campos.reduce((s, c) => s + c[2], 0), hdLen = 32 + 32 * campos.length + 1;
+  const buf = new Uint8Array(hdLen + recLen * linhas.length + 1), dv = new DataView(buf.buffer), hoje = new Date();
+  buf[0] = 3; buf[1] = hoje.getFullYear() - 1900; buf[2] = hoje.getMonth() + 1; buf[3] = hoje.getDate();
+  dv.setUint32(4, linhas.length, true); dv.setUint16(8, hdLen, true); dv.setUint16(10, recLen, true);
+  campos.forEach((c, i) => { const b = 32 + 32 * i; for (let k = 0; k < c[0].length; k++) buf[b + k] = c[0].charCodeAt(k); buf[b + 11] = c[1].charCodeAt(0); buf[b + 16] = c[2]; buf[b + 17] = c[3]; });
+  buf[hdLen - 1] = 0x0d;
+  let o = hdLen;
+  linhas.forEach((v) => {
+    buf[o++] = 0x20;
+    campos.forEach((c, i) => {
+      const s = c[1] === 'N' ? Number(v[i]).toFixed(c[3]).padStart(c[2]).slice(-c[2]) : asciiDbf(String(v[i] ?? ''), c[2]).padEnd(c[2]);
+      for (let k = 0; k < c[2]; k++) buf[o++] = s.charCodeAt(k);
+    });
+  });
+  buf[o] = 0x1a;
+  return buf;
+}
 function shpPoligono(coords) {
   // anel externo em sentido horário (regra do shapefile), fechado, em graus SIRGAS 2000 (lon, lat)
   let pts = coords.map((c) => [c[1], c[0]]);
@@ -2295,21 +2571,32 @@ function dbfUmRegistro(campos) {
   buf[o] = 0x1a;
   return buf;
 }
-async function exportarSicar(f) {
+async function exportarSicar(f, conferido) {
   if (f.type !== 'polygon' || f.coords.length < 3) return toast('Escolha um perímetro (polígono) com pelo menos 3 vértices.');
-  const m = measure(f.coords, true), { shp, shx } = shpPoligono(f.coords);
+  if (!conferido) return mostrarConferencia(f);
+  const m = measure(f.coords, true);
   const base = asciiDbf(`${nomeArq()}-${f.name}`, 60).replace(/[^A-Za-z0-9_-]+/g, '_') || 'imovel';
-  const dbf = dbfUmRegistro([['NOME', 'C', 60, 0, f.name], ['AREA_HA', 'N', 16, 4, m.area / 10000], ['PERIM_M', 'N', 16, 2, m.per]]);
   const z = new JSZip();
-  z.file(`${base}.shp`, shp); z.file(`${base}.shx`, shx); z.file(`${base}.dbf`, dbf); z.file(`${base}.prj`, PRJ_SIRGAS); z.file(`${base}.cpg`, 'ASCII');
+  const grava = (nome, lista, classe) => {
+    const { shp, shx } = shpPoligonos(lista.map((x) => x.coords));
+    const dbf = dbfRegistros([['NOME', 'C', 60, 0], ['CLASSE', 'C', 30, 0], ['AREA_HA', 'N', 16, 4], ['PERIM_M', 'N', 16, 2]],
+      lista.map((x) => { const mm = measure(x.coords, true); return [x.name, classe, mm.area / 10000, mm.per]; }));
+    z.file(`${nome}.shp`, shp); z.file(`${nome}.shx`, shx); z.file(`${nome}.dbf`, dbf); z.file(`${nome}.prj`, PRJ_SIRGAS); z.file(`${nome}.cpg`, 'ASCII');
+  };
+  grava(`${base}_AREA_IMOVEL`, [f], 'AREA_IMOVEL');
+  const outros = S.features.filter((x) => x.type === 'polygon' && x.id !== f.id && x.coords.length >= 3 && (x.proj || null) === (f.proj || null) && (x.app || (x.classe && x.classe !== 'imovel')));
+  const porClasse = {};
+  outros.forEach((x) => { const k = x.app ? 'app' : x.classe; (porClasse[k] = porClasse[k] || []).push(x); });
+  Object.entries(porClasse).forEach(([k, lista]) => grava(`${base}_${CLASSES[k].shp}`, lista, CLASSES[k].shp));
+  const camadas = ['Área do imóvel', ...Object.keys(porClasse).map((k) => CLASSES[k].nome)];
   download(await z.generateAsync({ type: 'blob', mimeType: 'application/zip' }), `${base}-SICAR.zip`);
   openSheet(`<h2>Arquivo para o SICAR</h2>
-    <p>Baixei o perímetro de <b>${esc(f.name)}</b> como shapefile (${fmt(m.area / 10000, 4)} ha), em coordenadas geográficas SIRGAS 2000, que é o que o SICAR pede.</p>
+    <p>Baixei o perímetro de <b>${esc(f.name)}</b> (${fmt(m.area / 10000, 4)} ha) em shapefile, coordenadas geográficas SIRGAS 2000. Camadas no arquivo: ${esc(camadas.join(', '))}.</p>
     <h3>Como usar na retificação</h3>
     <p class="s">1. No Módulo de Cadastro do SICAR, abra o cadastro do imóvel para retificar.<br>2. Na etapa Geo, escolha importar o arquivo e selecione o .zip (ou o .shp de dentro dele) como Área do Imóvel.<br>3. Confira as demais camadas (APP, Reserva Legal, uso do solo) antes de gravar e enviar.</p>
-    <div class="warn">Confira as divisas antes de enviar. A retificação precisa de um responsável técnico, e mudanças grandes de área podem ser questionadas pelo órgão.</div>
-    <div style="height:8px"></div><button class="btn wa" id="sxAjuda">${IC.chat} Pedir ajuda com a retificação</button>`);
-  $('#sxAjuda').onclick = () => askQuote(f);
+    ${carUlt?.geojson?.embargo ? '<div class="warn">Há área embargada neste CAR. Nesse caso a retificação não é direta: peça a liberação na aba Retificação da Central do Proprietário/Possuidor.</div><div style="height:10px"></div>' : ''}
+    <div class="warn">O CAR é autodeclaratório, mas o GPS do celular erra alguns metros. Antes de enviar, confira o perímetro com precisão adequada, de preferência com receptor GNSS. Mudanças grandes de área podem ser questionadas pelo órgão.</div>
+    <p class="s">Precisa de ajuda? Procure o órgão ambiental do seu estado, a assistência técnica rural, o sindicato ou um técnico de sua confiança. Eles também informam se o seu caso exige responsável técnico.</p>`);
 }
 
 /* --- memorial descritivo preliminar --- */
@@ -2319,7 +2606,7 @@ function memorialText(f) {
   const co = (i) => `V${i + 1}, de coordenadas N ${fmt(U[i].n, 2)} m e E ${fmt(U[i].e, 2)} m`;
   const az = (i, j) => (Math.atan2(U[j].e - U[i].e, U[j].n - U[i].n) * 180 / Math.PI + 360) % 360;
   const dist = (i, j) => Math.hypot(U[j].e - U[i].e, U[j].n - U[i].n);
-  const cab = [`Imóvel: ${V.imovel || f.name}`, V.municipio ? `Município: ${V.municipio}/PA` : '', V.proprietario ? `Proprietário/possuidor: ${V.proprietario}` : '', `Área: ${fmt(m.area / 10000, 4)} ha (${fmt(m.area, 2)} m²)  ·  Perímetro: ${fmt(m.per, 2)} m`].filter(Boolean).join('\n');
+  const cab = [`Imóvel: ${V.imovel || f.name}`, V.municipio ? `Município: ${V.municipio}${/[/-]\s*[A-Za-z]{2}\s*$/.test(V.municipio) ? '' : ((f.car || V.car || '').trim().match(/^([A-Z]{2})-?\d{7}/i) || []).slice(1).map((u) => '/' + u.toUpperCase()).join('')}` : '', V.proprietario ? `Proprietário/possuidor: ${V.proprietario}` : '', `Área: ${fmt(m.area / 10000, 4)} ha (${fmt(m.area, 2)} m²)  ·  Perímetro: ${fmt(m.per, 2)} m`].filter(Boolean).join('\n');
   // sentido horário, sem renumerar: se foi coletado no anti-horário, percorre V1, Vn, Vn-1…
   const n = cs.length, ccw = isCCW(cs);
   const ordem = ccw ? [0, ...Array.from({ length: n - 1 }, (_, k) => n - 1 - k)] : [...Array(n).keys()];
@@ -2331,7 +2618,7 @@ function memorialText(f) {
   }
   t += '.';
   const rod = `Todas as coordenadas aqui descritas estão georreferenciadas ao Sistema Geodésico Brasileiro, tendo como datum o SIRGAS 2000, e encontram-se representadas no Sistema UTM, fuso ${z}S, Meridiano Central ${Math.abs(mc)}° WGr. Todos os azimutes e distâncias, área e perímetro foram calculados no plano de projeção UTM.`;
-  const aviso = 'DOCUMENTO PRELIMINAR, gerado com coordenadas de GNSS de celular (precisão métrica), apenas para conferência e orçamento. Não tem validade para registro, retificação, certificação no SIGEF ou demarcação, que exigem levantamento com receptor GNSS e ART de profissional habilitado.';
+  const aviso = 'DOCUMENTO PRELIMINAR, gerado com coordenadas de GNSS de celular (precisão métrica), apenas para conferência e orçamento. Não tem validade para registro, retificação de matrícula, certificação no SIGEF ou demarcação, que exigem levantamento com receptor GNSS e ART de profissional habilitado.';
   return `${cab}\n\n${t}\n\n${rod}\n\n${aviso}`;
 }
 function showMemorial(f) {
@@ -2504,21 +2791,24 @@ function openAmbiental(aba = 'app', preId = null) {
   const sel = (id, lista, pre) => lista.length ? `<select id="${id}">${lista.map((f) => `<option value="${f.id}" ${f.id === pre ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>` : '';
   let corpo = '';
   if (aba === 'app') corpo = linhas.length ? `<p class="s">Desenhe a margem do rio com a ferramenta <b>Divisa</b> e escolha aqui. A faixa é gerada a partir dessa linha.</p>
+      <p class="s">Se a margem já era usada para produção em 22/07/2008, a faixa a <b>recompor</b> pode ser menor: 5 m em imóvel de até 1 módulo fiscal, 8 m até 2 e 15 m até 4 (art. 61-A). A APP continua sendo a faixa inteira.</p>
       <label class="lbl">Margem do rio (divisa)</label>${sel('aL', linhas, preId)}
       <label class="lbl">Largura do rio</label><select id="aW">${FAIXAS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}<option value="x">Outra largura de faixa…</option></select>
       <label class="lbl">Lado da faixa (olhando no sentido em que a linha foi desenhada)</label>
       <div class="chips"><button class="chipo sel" data-ld="1">Esquerda</button><button class="chipo" data-ld="-1">Direita</button><button class="chipo" data-ld="0">Os dois lados</button></div>
       <button class="btn" id="aGo">Gerar faixa de APP</button>`
     : '<p>Primeiro desenhe a margem do rio com a ferramenta <b>Divisa</b> (botão +). Depois volte aqui.</p>';
-  if (aba === 'nasc') corpo = pontos.length ? `<p class="s">Nascente ou olho d'água perene: APP em raio de 50 m.</p><label class="lbl">Ponto da nascente</label>${sel('aP', pontos, preId)}<button class="btn" id="aGo">Gerar APP da nascente (50 m)</button>`
+  if (aba === 'nasc') corpo = pontos.length ? `<p class="s">Nascente ou olho d'água perene: APP em raio de 50 m. Se o entorno já era usado para produção em 22/07/2008, a recomposição obrigatória é de pelo menos 15 m (art. 61-A).</p><label class="lbl">Ponto da nascente</label>${sel('aP', pontos, preId)}<button class="btn" id="aGo">Gerar APP da nascente (50 m)</button>`
     : '<p>Marque a nascente como ponto (botão +) e volte aqui.</p>';
-  if (aba === 'rl') corpo = polis.length ? `<label class="lbl">Perímetro do imóvel</label>${sel('aI', polis, preId)}
-      <label class="lbl">Onde fica o imóvel</label><select id="aB">${BIOMAS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select><div id="aOut"></div>`
+  if (aba === 'rl') corpo = polis.length ? `<label class="lbl" for="aI">Perímetro do imóvel</label>${sel('aI', polis, preId)}
+      <label class="lbl" for="aM">Tamanho do imóvel em 22/07/2008</label><select id="aM"><option value="">Não sei</option><option value="p">Até 4 módulos fiscais</option><option value="g">Mais de 4 módulos fiscais</option></select><p class="s" id="aMI"></p>
+      <div id="aVB" class="hidden"><label class="lbl" for="aV">Vegetação nativa que existia em 22/07/2008 (ha)</label><input type="text" id="aV" inputmode="decimal" placeholder="Ex.: 12,5"><p class="s" id="aVI"></p></div>
+      <label class="lbl" for="aB">Onde fica o imóvel</label><select id="aB">${BIOMAS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select><div id="aOut" aria-live="polite"></div>`
     : '<p>Desenhe ou importe o perímetro do imóvel primeiro.</p>';
   openSheet(`<h2>APP e Reserva Legal</h2>
     <div class="chips"><button class="chipo ${aba === 'app' ? 'sel' : ''}" data-ab="app">APP de rio</button><button class="chipo ${aba === 'nasc' ? 'sel' : ''}" data-ab="nasc">Nascente</button><button class="chipo ${aba === 'rl' ? 'sel' : ''}" data-ab="rl">Reserva Legal</button></div>
     ${corpo}
-    <div class="warn" style="margin-top:10px">Apoio para diagnóstico, com base no Código Florestal (Lei 12.651/2012). Não considera áreas consolidadas, regras para imóveis de até 4 módulos fiscais nem a largura real medida da calha. A análise oficial é feita no CAR e pelo órgão ambiental.</div>`);
+    <div class="warn" style="margin-top:10px">Apoio para diagnóstico, com base no Código Florestal (Lei 12.651/2012). O cálculo não desconta áreas consolidadas e não considera o zoneamento do estado (ZEE) nem a largura real medida da calha. A análise oficial é feita no CAR e pelo órgão ambiental.</div>`);
   document.querySelectorAll('[data-ab]').forEach((b) => b.onclick = () => openAmbiental(b.dataset.ab, preId));
   let lado = 1;
   document.querySelectorAll('[data-ld]').forEach((b) => b.onclick = () => { lado = +b.dataset.ld; document.querySelectorAll('[data-ld]').forEach((x) => x.classList.toggle('sel', x === b)); });
@@ -2542,14 +2832,41 @@ function openAmbiental(aba = 'app', preId = null) {
     salvarAPP(circuloAPP(p.coords[0], 50), `APP nascente – ${p.name}`, 'Raio de 50 m em torno da nascente (art. 4º, IV).');
   };
   if (aba === 'rl' && $('#aI')) {
+    const imovel = () => S.features.find((f) => f.id === $('#aI').value);
+    const doCar = (im) => !!carUlt && !!situacaoCar(im)?.mesmoImovel; // a última consulta é deste imóvel?
+    const trocar = () => { // sugere tamanho e vegetação; a pessoa pode corrigir os dois
+      const im = imovel(); if (!im) return;
+      const mf = doCar(im) ? Number(carUlt.imovel?.modulos_fiscais) : 0;
+      $('#aM').value = mf > 0 ? (mf <= 4 ? 'p' : 'g') : '';
+      $('#aMI').textContent = mf > 0 ? `O CAR consultado tem ${fmt(mf, 1)} módulos fiscais hoje. Mude se o tamanho era outro em 2008.` : 'O número de módulos fiscais aparece na consulta do CAR e no CCIR.';
+      const veg = S.features.filter((f) => f.type === 'polygon' && f.classe === 'veg' && f.id !== im.id && (f.proj || null) === (im.proj || null)).map((f) => f.coords);
+      const v = veg.length ? areaIntersecao(veg, im.coords) / 10000 : 0;
+      $('#aV').value = v > 0 ? fmt(v, 2) : '';
+      $('#aVI').textContent = v > 0 ? 'Valor da vegetação nativa desenhada neste trabalho. Corrija se em 2008 era diferente.' : 'Confira em imagem de satélite de 2008 ou com um técnico.';
+      calc();
+    };
     const calc = () => {
-      const im = S.features.find((f) => f.id === $('#aI').value), pct = Math.floor(+$('#aB').value); if (!im) return;
-      const A = measure(im.coords, true).area, rl = A * pct / 100;
-      const rs = S.features.filter((f) => f.app).map((f) => f.coords), apps = rs.length ? areaIntersecao(rs, im.coords) : 0;
-      $('#aOut').innerHTML = `<div class="memo" style="font-family:var(--fm);font-size:13px;line-height:1.7">Área do imóvel: ${fmt(A / 10000, 4)} ha<br>Reserva Legal mínima (${pct}%): ${fmt(rl / 10000, 4)} ha<br>APP gerada dentro do imóvel: ≈ ${fmt(apps / 10000, 4)} ha<br>Restante fora de APP e RL: ≈ ${fmt(Math.max(0, A - rl - apps) / 10000, 4)} ha</div>
+      const im = imovel(), pct = Math.floor(+$('#aB').value), tam = $('#aM').value; if (!im) return;
+      $('#aVB').classList.toggle('hidden', tam !== 'p');
+      const A = measure(im.coords, true).area / 10000, geral = A * pct / 100;
+      const rs = S.features.filter((f) => f.app).map((f) => f.coords), apps = rs.length ? areaIntersecao(rs, im.coords) / 10000 : 0;
+      const memo = (linhas) => `<div class="memo" style="font-family:var(--fm);font-size:13px;line-height:1.7">${[`Área do imóvel: ${fmt(A, 4)} ha`, ...linhas].join('<br>')}</div>`;
+      const lApp = `APP gerada dentro do imóvel: ≈ ${fmt(apps, 4)} ha`;
+      if (tam === 'p') {
+        const txt = $('#aV').value.trim(), veg = txt ? numBR(txt) : NaN;
+        const alerta = doCar(im) && supressaoDepois2008(carUlt) ? `<div class="warn">${TXT_ART67_SUPRESSAO}</div>` : '';
+        if (!(veg >= 0)) { $('#aOut').innerHTML = `${memo([lApp])}<p class="s">Informe a vegetação nativa de 2008 para calcular a Reserva Legal. Se não havia nenhuma, digite 0.</p>${alerta}`; return; }
+        if (veg > A * 1.01) { $('#aOut').innerHTML = `${memo([lApp])}<div class="warn">A vegetação informada é maior que a área do imóvel. Confira o número, em hectares.</div>`; return; }
+        const menor = veg < geral;
+        $('#aOut').innerHTML = `${memo([`Vegetação nativa em 22/07/2008: ${fmt(veg, 4)} ha (${fmt(veg / A * 100, 1)}%)`, `<b>Reserva Legal: ${fmt(menor ? veg : geral, 4)} ha</b>`, lApp])}
+          <p class="s">${menor ? `A regra geral pediria ${pct}% (${fmt(geral, 4)} ha). Como o imóvel tinha até 4 módulos fiscais e menos vegetação que isso, a Reserva Legal é a vegetação que existia em 22/07/2008 (art. 67).` : `A vegetação de 2008 alcança o percentual da regra geral, então vale ${pct}% do imóvel (art. 12).`} A vegetação nativa que existe hoje não pode ser aberta com base nesta conta.</p>${alerta}`;
+        return;
+      }
+      $('#aOut').innerHTML = `${memo([`Reserva Legal mínima (${pct}%): ${fmt(geral, 4)} ha`, lApp, `Restante fora de APP e RL: ≈ ${fmt(Math.max(0, A - geral - apps), 4)} ha`])}
+        ${tam ? '' : '<div class="warn">Esta é a regra geral. Se o imóvel tinha até 4 módulos fiscais em 22/07/2008, a Reserva Legal pode ser menor (art. 67). Confira o tamanho antes de usar este número.</div>'}
         <p class="s">A APP pode entrar no cálculo da Reserva Legal em alguns casos (art. 15). A soma acima considera as duas separadas, o caso mais exigente.</p>`;
     };
-    $('#aI').onchange = calc; $('#aB').onchange = calc; calc();
+    $('#aI').onchange = trocar; $('#aM').onchange = calc; $('#aB').onchange = calc; $('#aV').oninput = calc; trocar();
   }
 }
 
@@ -2599,6 +2916,8 @@ document.addEventListener('dblclick', (e) => { if (!e.target.closest('#map')) e.
   S.features = await prepararTrabalhos(await DB.all('features'));
   try { S.imports = JSON.parse(localStorage.getItem('cc_imports') || '[]'); S.imports.forEach((im) => addImport(im.gj, im.nome, false)); } catch (e) { S.imports = []; }
   drawFeatures();
+  const P0 = perfil(), profissional = P0.nome || P0.empresa || (S.features.some((f) => !f.dos) && !localStorage.getItem('cc_car_ult'));
+  modoAplica(localStorage.getItem('cc_modo') || (profissional ? 'tecnico' : 'simples'));
   const d = JSON.parse(localStorage.getItem('cc_draft') || 'null');
   if (d && d.pts?.length) {
     if (d.mode === 'track') {
@@ -2615,7 +2934,7 @@ document.addEventListener('dblclick', (e) => { if (!e.target.closest('#map')) e.
       navigator.serviceWorker.register('sw.js').then((reg) => reg.update()).catch(() => {});
       let recarregou = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (tinha && !recarregou && !S.draft.length && !S.tracking) { recarregou = true; location.reload(); }
+        if (tinha && !recarregou && !S.draft.length && !S.tracking && S.mode !== 'guia') { recarregou = true; location.reload(); }
       });
     }
   } catch (e) {}
