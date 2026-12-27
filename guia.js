@@ -150,14 +150,14 @@ const guiaItem = (it) => { // CAR suspenso ou cancelado não pode aparecer como 
   return sit ? { ...GUIA_ITEM.situacao, t: `Seu CAR está ${sit}`, quem: 'Um técnico ambiental, que entra no SICAR com o seu CPF, vê o motivo e diz o que fazer.', nota: 'O motivo não aparece nas bases públicas. Se tem a notificação, toque em "Recebi uma notificação do CAR" para separar as tarefas.' } : GUIA_ITEM[it.id];
 };
 const GUIA_VER = {
-  corrige: { cor: 'verde', t: 'A linha que você andou sai do desenho do vizinho', selo: 'Medido', txt: (r) => `A linha do CAR fica a até ${mTxt(r.desvio)} da que você andou, mais do que o erro do GPS. Com a linha nova, você não entra mais nele. Ainda pode sobrar uma diferença de até ${mTxt(r.margem)}, que é a margem desta medição.` },
-  parcial: { cor: 'laranja', t: 'Ainda entra no desenho do vizinho', selo: 'Ainda entra', txt: (r) => `A linha que você andou ainda entra ${mTxt(r.entra)} no desenho do vizinho, mais do que o erro do GPS (${mTxt(r.margem)}). O erro pode estar no CAR do vizinho, ou os dois precisam combinar a divisa. Não diminua sua área só para encaixar.` },
-  igual: { cor: 'laranja', t: 'Seu desenho já segue a divisa que você andou', selo: 'Sem mudança', txt: (r) => `A linha que você andou é a mesma do seu CAR, dentro do erro do GPS (${mTxt(r.margem)}). O erro pode estar no CAR do vizinho. Converse com ele e leve esta medição a um técnico.` },
+  corrige: { cor: 'verde', t: 'A linha que você andou sai do desenho do vizinho', selo: 'Medido', txt: (r) => `A linha do CAR fica a até ${mTxt(r.desvio)} da que você andou, mais do que a margem do GPS. Com a linha nova, você não entra mais nele. Ainda pode sobrar uma diferença de até ${mTxt(r.margem)}, que é a margem desta medição.` },
+  parcial: { cor: 'laranja', t: 'Ainda entra no desenho do vizinho', selo: 'Ainda entra', txt: (r) => `A linha que você andou ainda entra ${mTxt(r.entra)} no desenho do vizinho, mais do que a margem do GPS (${mTxt(r.margem)}). O erro pode estar no CAR do vizinho, ou os dois precisam combinar a divisa. Não diminua sua área só para encaixar.` },
+  igual: { cor: 'laranja', t: 'Seu desenho já segue a divisa que você andou', selo: 'Sem mudança', txt: (r) => `A linha que você andou é a mesma do seu CAR, dentro da margem do GPS (${mTxt(r.margem)}). O erro pode estar no CAR do vizinho. Converse com ele e leve esta medição a um técnico.` },
   incerto: { cor: 'laranja', t: 'O celular não consegue decidir', selo: 'Precisa de técnico', txt: (r, t) => `Aqui a diferença entre os desenhos é de ${mTxt(t.prof)}, e esta medição pode errar ${mTxt(r.margem)}. Não dá para dizer quem está certo. Só um técnico com receptor de precisão resolve.` },
 };
 
 /* ---------------- estado (fica só no aparelho) ---------------- */
-const G = { st: null, camada: L.featureGroup(), barra: null, k: null, pts: [], lendo: null, auto: false, etapa: null, fala: '' };
+const G = { st: null, camada: L.featureGroup(), barra: null, k: null, pts: [], lendo: null, auto: false, etapa: null, fala: '', mapa: false };
 const chaveGuia = (car) => 'cc_guia_' + car;
 function guiaSalvar() {
   try { localStorage.setItem(chaveGuia(G.st.car), JSON.stringify(G.st)); return true; } catch (e) { toast('A memória do celular está cheia. Se fechar o app, este caminho pode se perder.', 6000); return false; }
@@ -206,7 +206,7 @@ async function guiaTrabalho(car) {
 const passos = (n) => `<ol class="gpassos" aria-label="Etapa ${n} de 3">${['Entender', 'Corrigir', 'Conferir'].map((t, i) => `<li class="${i + 1 < n ? 'ok' : i + 1 === n ? 'on' : ''}"${i + 1 === n ? ' aria-current="step"' : ''}>${t}</li>`).join('')}</ol>`;
 function telaGuia(html, fala) {
   if ('speechSynthesis' in window) speechSynthesis.cancel();
-  G.fala = fala || ''; toastFim();
+  G.fala = fala || ''; G.mapa = false; toastFim();
   openSheet(html); document.body.classList.add('semnav');
   const b = $('#gOuvir'); if (b) b.onclick = () => falar(G.fala);
 }
@@ -248,7 +248,7 @@ function guiaInicio() {
   const cod = carUlt?.imovel?.codigo || '', num = vist().car || cod;
   telaGuia(`<h2>Resolver meu CAR</h2>
     <p>O Rumo mostra um ponto por vez e leva você só ao pedaço da divisa que precisa conferir.</p>${ouvir()}
-    ${modoSimples() ? '' : linha('id="gNot"', IC.clip, '', dosLer() ? 'Continuar minha notificação' : 'Recebi uma notificação do CAR')}
+    ${modoSimples() ? '' : linha('id="gNot"', IC.clip, '', dosTem() ? 'Continuar minha notificação' : 'Recebi uma notificação do CAR')}
     ${cod ? `<button class="btn" id="gCont">Continuar com o CAR ${esc(cod.slice(0, 10))}…</button>` : ''}
     <label class="lbl" for="gNum">Número do CAR</label>
     <input type="text" id="gNum" value="${cod ? '' : esc(num)}" placeholder="PA-1500000-XXXXXXXX…" autocomplete="off" autocapitalize="characters" spellcheck="false">
@@ -294,7 +294,7 @@ function guiaResumo() {
     ${nv ? `<p class="s">${esc(nv)}</p>` : ''}
     <div class="s">${basesDe(res)}</div>
     <p class="s">Se você recebeu uma notificação do órgão, siga o que está nela: pode haver pendência que não aparece aqui.</p>
-    ${linha('id="gNot"', IC.clip, 'vermelho', dosLer() ? 'Voltar à minha notificação' : 'Recebi uma notificação do CAR')}
+    ${linha('id="gNot"', IC.clip, 'vermelho', dosTem() ? 'Voltar à minha notificação' : 'Recebi uma notificação do CAR')}
     ${consultaGuardada() ? '' : '<div class="warn">Não consegui guardar esta consulta no celular. Se fechar o app, vai precisar de internet para abrir de novo.</div>'}
     ${linha('id="gOutro"', IC.doc, 'cinza', 'Consultar outro CAR')}`,
   `${tit}. ${l.map((p, i) => `${i + 1}: ${guiaItem(p).t}. ${situacaoPend(p.id)[1]}.`).join(' ')} ${n ? 'Toque em ver um por vez.' : 'Isso não quer dizer que o órgão já aprovou o CAR.'} ${nv}`);
@@ -416,7 +416,7 @@ function guiaPos(forcar) { // chamada a cada leitura do GPS e da bússola
   seta.style.transform = `rotate(${S.heading != null ? az - S.heading : az}deg)`;
   const cheg = d <= Math.max(10, g.acc), ruim = g.acc > GUIA_ACC_MAX ? '. Espere o GPS melhorar' : '';
   txt(dist, cheg ? `Você está na ponta ${alvo.n}` : `Ponta ${alvo.n} a ${mTxt(d)}, para ${RUMOS[Math.round(az / 45) % 8]}`);
-  txt(info, `${G.etapa === 'andar' ? `${G.pts.length} ${G.pts.length === 1 ? 'canto marcado' : 'cantos marcados'} · ` : ''}GPS com erro de ±${accTxt(g.acc)}${ruim}`);
+  txt(info, `${G.etapa === 'andar' ? `${G.pts.length} ${G.pts.length === 1 ? 'canto marcado' : 'cantos marcados'} · ` : ''}Precisão do GPS: ±${accTxt(g.acc)}, ${notaGPS(g.acc)}${ruim}`);
   if (G.etapa === 'ir') $('#gCome').textContent = cheg ? 'Cheguei, começar a marcar' : 'Começar a marcar daqui';
 }
 const gpsPerdido = () => !!S.gpsErro && (!S.gps || S.gpsErro > S.gpsVisto);
@@ -435,12 +435,12 @@ function guiaMarcar() {
     if (!leituras.length && S.gps && !gpsPerdido() && Date.now() - S.gpsVisto < 15000) leituras.push({ lat: S.gps.lat, lng: S.gps.lng, acc: S.gps.acc });
     const boas = leituras.filter((x) => x.acc <= GUIA_ACC_MAX);
     if (!leituras.length) return toast('O GPS não respondeu. Tente de novo em lugar aberto.', 5000);
-    if (!boas.length) return toast(`O GPS está com erro de ±${accTxt(Math.min(...leituras.map((x) => x.acc)))}. Espere baixar de ${GUIA_ACC_MAX} m e marque de novo.`, 6000);
+    if (!boas.length) return toast(`O GPS está fraco, com ±${accTxt(Math.min(...leituras.map((x) => x.acc)))}. Espere baixar de ${GUIA_ACC_MAX} m e marque de novo.`, 6000);
     const w = boas.map((x) => 1 / Math.max(x.acc, 0.01) ** 2), W = w.reduce((a, c) => a + c, 0), acc = boas.map((x) => x.acc).sort((a, c) => a - c)[Math.floor(boas.length / 2)];
     const p = [boas.reduce((a, x, i) => a + x.lat * w[i], 0) / W, boas.reduce((a, x, i) => a + x.lng * w[i], 0) / W, acc], u = G.pts.at(-1);
     if (u && map.distance([u[0], u[1]], [p[0], p[1]]) < 1) return toast('Este canto já está marcado. Ande até o próximo.', 4000);
     G.pts.push(p); guiaRascunho(); try { navigator.vibrate?.(200); } catch (e) {}
-    toast(`Canto ${G.pts.length} marcado, com erro de ±${accTxt(acc)}`, 3000);
+    toast(`Canto ${G.pts.length} marcado, com precisão de ±${accTxt(acc)}`, 3000);
   }, 1000);
 }
 function guiaSairMapa() {
@@ -545,4 +545,3 @@ function conferenciaGuia(f, add) {
     m.ver === 'corrige' ? `Medida com margem de ±${mTxt(m.margem)}. Se o vizinho ou o órgão questionar, confirme com receptor de precisão.` : `${GUIA_VER[m.ver].t}. Fale com um técnico antes de enviar.`);
 }
 
-$('#btnGuia').onclick = () => (G.st && carUlt?.imovel?.codigo === G.st.car ? guiaResumo() : guiaInicio());

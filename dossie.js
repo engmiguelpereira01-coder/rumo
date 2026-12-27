@@ -246,14 +246,28 @@ function lerNotificacao(txt) {
 
 /* ---------------- telas ---------------- */
 const dosTela = (volta, html, fala) => { DOS.volta = null; DOS.tela = volta; telaGuia((DOS.st?.exemplo ? '<div class="dfic">Exemplo fictício para teste</div>' : '') + html, fala); };
-const dosMapa = () => { DOS.volta = DOS.tela; closeSheet(); if (modoSimples()) verNoMapa(); }; // sai para o mapa e o botão verde traz de volta para a mesma tela
+const dosMapa = () => { DOS.volta = DOS.tela; closeSheet(); if (modoSimples()) { document.body.classList.add('vermapa'); inicioMede(); } }; // sai para o mapa e o botão verde traz de volta para a mesma tela
 const dtDos = (d) => d.toLocaleDateString('pt-BR');
 const dosPlural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 
 function dosInicio() {
   if (S.mode === 'guia') return;
   DOS.st = dosLer(); DOS.blob = null;
-  if (DOS.st) dosResumo(); else dosNova();
+  if (DOS.st) dosResumo(); else if (dosOutras().length) dosEscolhe(); else dosNova();
+}
+/* consultar um CAR abre outro trabalho; a notificação continua guardada no trabalho dela */
+const dosOutras = () => PJ.lista().filter((p) => p.id !== PJ.atual() && dosLer(p.id)).sort((a, b) => (b.usado || b.criado) - (a.usado || a.criado));
+const dosTem = () => !!dosLer() || dosOutras().length > 0;
+function dosEscolhe() {
+  const l = dosOutras(), fala = l.length === 1 ? 'Você já tem uma notificação guardada neste celular. Quer continuar ou começar outra?' : `Você já tem ${l.length} notificações guardadas neste celular. Escolha uma ou comece outra.`;
+  dosTela(dosEscolhe, `<h2>Minhas notificações</h2><p>${fala}</p>${ouvir()}
+    ${l.map((p) => `<button class="opt go ios et2" data-dn="${p.id}">${icSit('azul', IC.clip)}<div><b>${esc(p.nome)}</b><small>Continuar esta notificação</small></div></button>`).join('')}
+    <button class="btn alt" id="dOutra">Recebi outra notificação</button>`, `Minhas notificações. ${fala}`);
+  document.querySelectorAll('[data-dn]').forEach((b) => b.onclick = async () => {
+    const id = b.dataset.dn, L2 = PJ.lista(), p = L2.find((x) => x.id === id); if (p) { p.usado = Date.now(); PJ.salvar(L2); }
+    await abrirTrabalho(id); if (PJ.atual() === id) dosInicio();
+  });
+  liga({ dOutra: dosNova });
 }
 function dosNova() {
   const fala = 'O Rumo transforma a notificação em tarefas simples. Você tira as fotos e junta os papéis. No fim, sai um dossiê para o seu técnico. Quem responde ao órgão é ele.';
@@ -356,7 +370,7 @@ function dosResumo() {
   liga({
     dProx: () => dosPend(prox.id), dMonta: dosAntes, dHist: dosHistorico,
     dMuda: () => dosConfere({ ach: {}, resto: [] }),
-    dMapa: () => { const ps = [...S.features.filter((f) => f.dos).flatMap((f) => f.coords), ...l.flatMap((p) => p.loc.map((c) => [c.lat, c.lng])), ...(DOS.st.anel || [])]; if (!ps.length) return toast('Ainda não há nada marcado no mapa.'); dosMapa(); dosDesenhar(); S.follow = false; map.fitBounds(L.latLngBounds(ps), { paddingTopLeft: [60, 90], paddingBottomRight: [60, 60 + alturaInicio()], maxZoom: 18 }); if (!modoSimples()) toast('Toque em "Resolver meu CAR" para voltar.', 5000); },
+    dMapa: () => { const ps = [...S.features.filter((f) => f.dos).flatMap((f) => f.coords), ...l.flatMap((p) => p.loc.map((c) => [c.lat, c.lng])), ...(DOS.st.anel || [])]; if (!ps.length) return toast('Ainda não há nada marcado no mapa.'); dosMapa(); dosDesenhar(); S.follow = false; map.fitBounds(L.latLngBounds(ps), { paddingTopLeft: [60, 90], paddingBottomRight: [60, 60 + alturaInicio()], maxZoom: 18 }); },
     dApaga: async () => {
       if (!(await ask('Apagar esta notificação, as respostas e as fotos dos documentos? As fotos e os pontos do terreno continuam em Coletas.'))) return;
       await dosLimpar(PJ.atual()); dosCamada.remove(); for (const f of S.features.filter((x) => x.dos)) { delete f.dos; await DB.put('features', f); } dosNova();
@@ -377,7 +391,7 @@ function dosDesenhar() {
 
 /* distância até o lugar citado mais perto */
 const lugarPerto = (p, lat, lng) => p.loc.map((c, i) => ({ i, d: map.distance([lat, lng], [c.lat, c.lng]) })).sort((a, b) => a.d - b.d)[0] || null;
-const lugarTxt = (l, acc) => (l.d <= 2 * (acc || 0) ? 'no lugar citado, dentro do erro do GPS' : `a ${mTxt(l.d)} do lugar citado`);
+const lugarTxt = (l, acc) => (l.d <= 2 * (acc || 0) ? 'no lugar citado, dentro da margem do GPS' : `a ${mTxt(l.d)} do lugar citado`);
 // a coordenada citada costuma ser o meio da área: área maior aceita foto mais longe do meio
 const raioLugar = (c) => Math.max(DOS_LONGE, c.ha ? 1.5 * Math.sqrt(c.ha * 1e4) : 0);
 const longeDoLugar = (p, c) => (p.loc.length && !p.loc.some((l) => map.distance([c.lat, c.lng], [l.lat, l.lng]) <= raioLugar(l) + (c.acc || 0)) ? lugarPerto(p, c.lat, c.lng) : null);
@@ -404,7 +418,7 @@ async function dosPend(id) {
         <button class="btn ${e.e === 'ok' ? 'alt' : ''}" data-tira="${pr.id}">${pr.k === 'foto' ? (fs.length ? 'Tirar outra foto' : 'Tirar foto') : fs.length ? 'Pôr outra página' : 'Fotografar ou escolher'}</button>`;
     } else if (pr.k === 'ponto') {
       const cs = coletasDe(p, pr);
-      c = `${cs.map((f, k) => `<div class="vrow"><span>Ponto ${k + 1}, erro de ±${accTxt(f.acc)}</span><button class="mini" data-delp="${f.id}" aria-label="Apagar o ponto ${k + 1}">Apagar</button></div>`).join('')}<button class="btn ${e.e === 'ok' ? 'alt' : ''}" data-ponto="${pr.id}">Marcar onde estou</button>`;
+      c = `${cs.map((f, k) => `<div class="vrow"><span>Ponto ${k + 1}, precisão de ±${accTxt(f.acc)}</span><button class="mini" data-delp="${f.id}" aria-label="Apagar o ponto ${k + 1}">Apagar</button></div>`).join('')}<button class="btn ${e.e === 'ok' ? 'alt' : ''}" data-ponto="${pr.id}">Marcar onde estou</button>`;
     } else if (pr.k === 'opcao') c = `<div class="chips" role="group" aria-label="${esc(pr.t)}">${pr.op.map((o) => `<button class="chipo ${p.r[pr.id] === o ? 'on' : ''}" data-op="${esc(o)}" data-pr="${pr.id}" aria-pressed="${p.r[pr.id] === o}">${o}</button>`).join('')}</div>`;
     else if (pr.k === 'texto') c = `<textarea data-tx="${pr.id}" aria-label="${esc(pr.t)}">${esc(p.r[pr.id] || '')}</textarea>`;
     else if (pr.k === 'largura') {
@@ -507,13 +521,15 @@ async function dosReceber(files, comGps) {
       n++;
     } catch (e) { console.error(e); toast(`Não consegui guardar a foto: ${e?.message || e}`, 8000); }
   }
+  let aviso = ''; // mostrado só depois de redesenhar a tela, que apaga a mensagem anterior
   if (n) {
     delete p.nao[pr.id];
-    dosHist(`${T.t}: ${dosPlural(n, 'foto guardada', 'fotos guardadas')} em "${pr.t}"${comGps ? (g ? `, erro do GPS de ±${accTxt(g.acc)}` : ', sem coordenada') : ''}.`, p.id);
+    dosHist(`${T.t}: ${dosPlural(n, 'foto guardada', 'fotos guardadas')} em "${pr.t}"${comGps ? (g ? `, precisão do GPS de ±${accTxt(g.acc)}` : ', sem coordenada') : ''}.`, p.id);
     const l = g && longeDoLugar(p, g);
-    toast(!comGps ? 'Guardado' : !g ? 'Foto guardada sem coordenada. O GPS não respondeu bem.' : l ? `Foto guardada, mas você está a ${mTxt(l.d)} do lugar citado.` : `Foto guardada, com erro de ±${accTxt(g.acc)}`, 5000);
+    aviso = !comGps ? 'Guardado' : !g ? 'Foto guardada sem coordenada. O GPS não respondeu bem.' : l ? `Foto guardada, mas você está a ${mTxt(l.d)} do lugar citado.` : `Foto guardada, com precisão de ±${accTxt(g.acc)}`;
   }
   const y = $('#sheet').scrollTop; await dosPend(p.id); $('#sheet').scrollTop = y;
+  if (aviso) toast(aviso, 5000);
 }
 $('#dosFoto').onchange = (ev) => { const f = [...ev.target.files]; ev.target.value = ''; dosReceber(f, true); };
 $('#dosDoc').onchange = (ev) => { const f = [...ev.target.files]; ev.target.value = ''; dosReceber(f, false); };
@@ -532,22 +548,23 @@ async function dosMarcar(p, pr, bt, depois) { // 5 segundos parado, como no cami
   if (!l.length && S.gps && !gpsPerdido() && Date.now() - S.gpsVisto < 15000) l.push({ lat: S.gps.lat, lng: S.gps.lng, acc: S.gps.acc });
   const boas = l.filter((x) => x.acc <= DOS_ACC_PONTO);
   if (!l.length) return toast('O GPS não respondeu. Tente de novo em lugar aberto.', 5000);
-  if (!boas.length) return toast(`O GPS está com erro de ±${accTxt(Math.min(...l.map((x) => x.acc)))}. Espere baixar de ${DOS_ACC_PONTO} m e marque de novo.`, 6000);
+  if (!boas.length) return toast(`O GPS está fraco, com ±${accTxt(Math.min(...l.map((x) => x.acc)))}. Espere baixar de ${DOS_ACC_PONTO} m e marque de novo.`, 6000);
   const w = boas.map((x) => 1 / Math.max(x.acc, 0.01) ** 2), W = w.reduce((a, c) => a + c, 0), acc = boas.map((x) => x.acc).sort((a, c) => a - c)[Math.floor(boas.length / 2)];
   const c = { lat: boas.reduce((a, x, i) => a + x.lat * w[i], 0) / W, lng: boas.reduce((a, x, i) => a + x.lng * w[i], 0) / W, acc };
   const perto = coletasDe(p, pr).find((f) => map.distance(f.coords[0], [c.lat, c.lng]) < Math.max(3, acc));
   if (perto) return toast('Você já marcou um ponto aqui. Ande um pouco mais e marque outro.', 5000);
   const T = DOS_TIPOS[p.id], k = coletasDe(p, pr).length + 1;
   await addFeature({ id: uid(), type: 'point', cat: 'ref', name: `${T.s}, ponto ${k}`, coords: [[c.lat, c.lng]], origem: `Média de ${boas.length} leituras`, acc, alt: S.gps?.alt ?? null, created: Date.now(), note: pr.t, photos: [], dos: `${p.id}.${pr.id}` });
-  delete p.nao[pr.id]; dosHist(`${T.t}: ponto ${k} marcado, erro de ±${accTxt(acc)}.`, p.id);
-  const lg = longeDoLugar(p, c); toast(lg ? `Ponto marcado, mas você está a ${mTxt(lg.d)} do lugar citado.` : `Ponto marcado, com erro de ±${accTxt(acc)}`, 4500);
-  if (!$('#sheet').classList.contains('hidden') && document.body.contains(bt)) depois();
+  delete p.nao[pr.id]; dosHist(`${T.t}: ponto ${k} marcado, precisão de ±${accTxt(acc)}.`, p.id);
+  const lg = longeDoLugar(p, c);
+  if (!$('#sheet').classList.contains('hidden') && document.body.contains(bt)) await depois(); // redesenhar a tela apaga a mensagem
+  toast(lg ? `Ponto marcado, mas você está a ${mTxt(lg.d)} do lugar citado.` : `Ponto marcado, com precisão de ±${accTxt(acc)}`, 4500);
 }
 
 async function dosVerFoto(id, prId, fid) {
   const p = pendDe(id), pr = provaDe(p, prId), ph = await DB.get('photos', fid), f = S.features.find((x) => x.photos.includes(fid)); if (!ph?.blob) return dosPend(id);
   dosTela(() => dosPend(id), `<h2>${pr.t}</h2><img src="${await photoURL(fid)}" alt="${esc(pr.t)}" style="width:100%;border-radius:12px">
-    <p class="s">${nowStr(new Date(ph.time))}${ph.lat != null ? `, erro do GPS de ±${accTxt(ph.acc)}` : pr.k === 'foto' ? ', sem coordenada' : ''}</p>
+    <p class="s">${nowStr(new Date(ph.time))}${ph.lat != null ? `, precisão do GPS de ±${accTxt(ph.acc)}` : pr.k === 'foto' ? ', sem coordenada' : ''}</p>
     <label class="lbl" for="dLeg">${pr.k === 'doc' ? 'O que é e de quando é?' : 'O que aparece na foto?'}</label><textarea id="dLeg" placeholder="${pr.k === 'doc' ? 'Ex.: nota de venda de gado, de 2006.' : 'Ex.: beira do igarapé, vista do lado da casa.'}">${esc(ph.legenda || '')}</textarea>
     <div style="height:10px"></div><button class="btn" id="dVolta">Pronto</button><button class="btn alt" id="dDel" style="color:var(--erro)">Apagar foto</button>`, '');
   $('#dLeg').onchange = async (e) => { ph.legenda = e.target.value.trim(); await DB.put('photos', ph); };
@@ -630,7 +647,7 @@ function dosAnel() { // desenho do imóvel, se houver: do exemplo ou da última 
 function posNoImovel(lat, lng, acc, aneis) {
   if (!aneis.length) return '';
   const pl = planoLocal([lat, lng]), d = Math.min(...aneis.map((a) => distSegs([0, 0], segsDaLinha([...a, a[0]].map(pl.xy)))));
-  if (d <= 2 * (acc || 0)) return 'na divisa do CAR, dentro do erro do GPS';
+  if (d <= 2 * (acc || 0)) return 'na divisa do CAR, dentro da margem do GPS';
   return aneis.some((a) => pointInRing(lat, lng, a)) ? 'dentro do desenho do CAR' : `fora do desenho do CAR, a ${mTxt(d)}`;
 }
 const PDF_TROCA = { '–': '-', '—': '-', '−': '-', '“': '"', '”': '"', '‘': "'", '’': "'", '…': '...', '•': '-', '\u2060': '', '\u00a0': ' ', '″': '"', '′': "'" };
@@ -697,7 +714,7 @@ async function dosPdf() {
       const e = provaSit(p, pr), fs = fotos.filter((f) => f.p === p && f.pr === pr), ps = pontos.filter((q) => q.p === p && q.pr === pr); if (pr.opc && !e.n) continue;
       pula(11); T(pr.t, { b: true, d: 0.2 }); T(e.e === 'nao' ? `Não conseguiu${p.nao[pr.id] ? `: ${p.nao[pr.id]}` : ' (sem motivo informado)'}${e.n ? `. Tem ${e.n} de ${e.min}.` : ''}` : e.e === 'parte' ? `Incompleto: ${e.n} de ${e.min}` : SIT_TXT[e.e][1], { s: 9, c: cor[e.e], d: 1 });
       if (fs.length) T(`${fs.length === 1 ? 'Foto' : 'Fotos'} ${fs.map((f) => f.n).join(', ')}.`);
-      for (const q of ps) { const [lat, lng] = q.f.coords[0], lg = lugarPerto(p, lat, lng); T(`Ponto ${q.n}: ${coordLines(lat, lng).join('  ')}. Erro de ±${accTxt(q.f.acc)}${[posNoImovel(lat, lng, q.f.acc, aneis), lg ? lugarTxt(lg, q.f.acc) : ''].filter(Boolean).map((v) => `, ${v}`).join('')}.`, { s: 9, d: 0.8 }); }
+      for (const q of ps) { const [lat, lng] = q.f.coords[0], lg = lugarPerto(p, lat, lng); T(`Ponto ${q.n}: ${coordLines(lat, lng).join('  ')}. Precisão de ±${accTxt(q.f.acc)}${[posNoImovel(lat, lng, q.f.acc, aneis), lg ? lugarTxt(lg, q.f.acc) : ''].filter(Boolean).map((v) => `, ${v}`).join('')}.`, { s: 9, d: 0.8 }); }
       if (pr.k === 'opcao' || pr.k === 'texto') { if (p.r[pr.id]) T(p.r[pr.id]); }
       if (pr.k === 'largura' && p.r[pr.id]?.m?.length) { const v = p.r[pr.id]; T(`${v.m.map((x) => `${fmt(x, 1)} m`).join(', ')}. Medido com: ${v.como.toLowerCase()}.`); larguraAviso(v).slice(0, 1).forEach((a) => T(a, { s: 9, c: AMAR })); }
       if (pr.k === 'guia') for (const x of medidasGuia()?.l || []) { const A = linhaDoTrecho(guiaLer(st.car).anel, x.t)[0]; T(`Trecho ${x.k + 1}, ${mTxt(x.t.len)} de divisa, perto de ${A.map((v) => v.toFixed(6)).join(', ')}: ${GUIA_VER[x.m.ver].t}. Margem de ${mTxt(x.m.margem)}. Linha ${x.m.usar ? 'aceita' : 'não aceita'} pelo produtor no desenho novo.`); }
@@ -714,7 +731,7 @@ async function dosPdf() {
       const par = fs[i].pr.k === 'foto' && fs[i + 1]?.pr.k === 'foto' ? [fs[i], fs[i + 1]] : [fs[i]], campo = par[0].pr.k === 'foto', cw = campo ? 84 : 140, mh = campo ? 80 : 178; i += par.length;
       const it = []; for (const f of par) {
         const r = await reduzir(f.ph.blob, campo ? 1100 : 1800, campo ? 0.75 : 0.82), k = Math.min(cw / r.w, mh / r.h), lg = f.ph.lat != null ? lugarPerto(p, f.ph.lat, f.ph.lng) : null;
-        const cap = [`${campo ? 'Tirada' : 'Guardada'} em ${dt(f.ph.time)}`, ...(campo ? (f.ph.lat != null ? [...coordLines(f.ph.lat, f.ph.lng), [`erro de ±${accTxt(f.ph.acc)}`, f.ph.dir != null ? `direção ${f.ph.dir}° ${RUMOS[Math.round(f.ph.dir / 45) % 8]}` : ''].filter(Boolean).join(', '), [posNoImovel(f.ph.lat, f.ph.lng, f.ph.acc, aneis), lg ? lugarTxt(lg, f.ph.acc) : ''].filter(Boolean).join(', ')] : ['Sem coordenada: o GPS não respondeu']) : ['Sem conferência de data nem de autenticidade']), f.ph.legenda ? `Produtor: ${f.ph.legenda}` : ''].filter(Boolean);
+        const cap = [`${campo ? 'Tirada' : 'Guardada'} em ${dt(f.ph.time)}`, ...(campo ? (f.ph.lat != null ? [...coordLines(f.ph.lat, f.ph.lng), [`precisão de ±${accTxt(f.ph.acc)}`, f.ph.dir != null ? `direção ${f.ph.dir}° ${RUMOS[Math.round(f.ph.dir / 45) % 8]}` : ''].filter(Boolean).join(', '), [posNoImovel(f.ph.lat, f.ph.lng, f.ph.acc, aneis), lg ? lugarTxt(lg, f.ph.acc) : ''].filter(Boolean).join(', ')] : ['Sem coordenada: o GPS não respondeu']) : ['Sem conferência de data nem de autenticidade']), f.ph.legenda ? `Produtor: ${f.ph.legenda}` : ''].filter(Boolean);
         doc.setFont('helvetica', 'normal'); doc.setFontSize(8); it.push({ f, w: r.w * k, h: r.h * k, url: await blobToDataURL(r.blob), tit: doc.splitTextToSize(pdfTxt(`Foto ${f.n}. ${f.pr.t}`), cw - 4), cap: cap.flatMap((c) => doc.splitTextToSize(pdfTxt(c), cw)) });
       }
       const hi = Math.max(...it.map((q) => q.h)), ht = Math.max(...it.map((q) => (q.tit.length + q.cap.length) * 3.5)) + 3; if (it[0].f === fs[0]) sub('Fotos', hi + ht + 13); else pula(hi + ht + 3);
@@ -736,33 +753,48 @@ async function dosPdf() {
 async function dosPacote(nome) {
   const { l, fotos, pontos } = await dosReunir(), z = new JSZip(), limpo = (s) => semAcento(s).replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').slice(0, 40), pm = (n, d, lat, lng) => `<Placemark><name>${esc(pdfTxt(n))}</name><description>${esc(pdfTxt(d))}</description><Point><coordinates>${lng.toFixed(8)},${lat.toFixed(8)},0</coordinates></Point></Placemark>`;
   z.file(`${nome}.pdf`, DOS.blob); let k = '';
-  for (const f of fotos) { const arq = `fotos/foto-${String(f.n).padStart(2, '0')}-${limpo(f.pr.t)}.jpg`; z.file(arq, await f.ph.blob.arrayBuffer()); if (f.ph.lat != null) k += pm(`Foto ${f.n}`, `${DOS_TIPOS[f.p.id].t}. ${f.pr.t}. Erro de ±${accTxt(f.ph.acc)}. Arquivo: ${arq}`, f.ph.lat, f.ph.lng); }
-  for (const q of pontos) k += pm(`Ponto ${q.n}`, `${DOS_TIPOS[q.p.id].t}. ${q.pr.t}. Erro de ±${accTxt(q.f.acc)}`, ...q.f.coords[0]);
+  for (const f of fotos) { const arq = `fotos/foto-${String(f.n).padStart(2, '0')}-${limpo(f.pr.t)}.jpg`; z.file(arq, await f.ph.blob.arrayBuffer()); if (f.ph.lat != null) k += pm(`Foto ${f.n}`, `${DOS_TIPOS[f.p.id].t}. ${f.pr.t}. Precisão de ±${accTxt(f.ph.acc)}. Arquivo: ${arq}`, f.ph.lat, f.ph.lng); }
+  for (const q of pontos) k += pm(`Ponto ${q.n}`, `${DOS_TIPOS[q.p.id].t}. ${q.pr.t}. Precisão de ±${accTxt(q.f.acc)}`, ...q.f.coords[0]);
   for (const p of l) p.loc.forEach((c, i) => { k += pm(`Lugar citado ${i + 1}: ${DOS_TIPOS[p.id].t}`, 'Coordenada lida no texto da notificação', c.lat, c.lng); });
   if (k) z.file('pontos.kml', `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${DOS.st.exemplo ? 'EXEMPLO FICTÍCIO: ' : ''}Dossiê de campo do CAR</name>${k}</Document></kml>`);
   return z.generateAsync({ type: 'blob' });
 }
 
-/* botão verde do mapa: volta para a tela do dossiê de onde a pessoa saiu */
-{ const antes = $('#btnGuia').onclick; $('#btnGuia').onclick = () => { if (DOS.volta && DOS.st && dosLer()?.criado === DOS.st.criado) DOS.volta(); else antes(); }; }
+/* botão verde do mapa (modo técnico): só aparece quando há para onde voltar, a tela do dossiê ou as pendências do CAR */
+const dosVoltaOk = () => !!(DOS.volta && DOS.st && dosLer()?.criado === DOS.st.criado);
+function carEmAndamento() { // conferência aberta neste trabalho, com algo além de "já encaminhei"
+  const car = carUlt?.imovel?.codigo, st = car && guiaLer(car);
+  if (!st || !st.proj || st.proj !== PJ.atual()) return false;
+  return pendenciasCar(carUlt).some((p) => (p.id === 'sobreposicao' && st.trechos?.length) || !st.tec?.[p.id]);
+}
+function guiaBotao() {
+  const b = $('#btnGuia'), dos = dosVoltaOk();
+  b.textContent = dos ? 'Voltar à notificação' : 'Continuar meu CAR';
+  b.classList.toggle('hidden', S.mode !== 'nav' || !(dos || G.mapa || carEmAndamento()));
+}
+$('#btnGuia').onclick = () => { if (dosVoltaOk()) DOS.volta(); else if (G.st && carUlt?.imovel?.codigo === G.st.car) guiaResumo(); else if (carEmAndamento()) guiaAbrir(carUlt); else guiaInicio(); };
 
 /* ---------------- início do modo simples ---------------- */
 function inicioAtualiza() {
+  guiaBotao();
   if (!modoSimples()) return;
-  const cod = carUlt?.imovel?.codigo, st = dosLer();
+  const cod = carUlt?.imovel?.codigo, st = dosTem();
   const n = cod ? pendenciasCar(carUlt).length : 0;
   const op = (id, ic, t, s, cls = '') => `<button class="inop ${cls}" id="${id}">${ic}<span><b>${t}</b><small>${s}</small></span></button>`;
-  $('#inOpcoes').innerHTML = `<p class="inq">O que você precisa?</p>
+  const gps = S.gpsCod === 1 ? '<button class="ingps" id="inGps"><b>O app está sem permissão para usar a localização.</b> <u>Ver como permitir</u></button>'
+    : S.gpsCod && !S.gps ? '<p class="ingps">Ainda sem sinal de GPS. Vá para um lugar aberto e espere um pouco.</p>' : '';
+  $('#inOpcoes').innerHTML = `${gps}<p class="inq">O que você precisa?</p>
     ${op('inCar', IC.poly, cod ? 'Continuar meu CAR' : 'Resolver meu CAR', cod ? `${esc(cod.slice(0, 10))}… · ${n ? `${n} ${n === 1 ? 'ponto' : 'pontos'} para conferir` : 'nada encontrado nas bases'}` : 'Veja o que falta e o que fazer', 'pri')}
     ${op('inNot', IC.clip, st ? 'Continuar minha notificação' : 'Recebi uma notificação', st ? `Prazo e tarefas guardados neste celular` : 'Separe fotos e papéis para o técnico')}
     <button class="inmais" id="inMais">Mais opções</button>`;
-  liga({ inCar: () => (cod ? guiaAbrir(carUlt) : guiaInicio()), inNot: dosInicio, inMais: openMais });
+  liga({ inCar: () => (cod ? guiaAbrir(carUlt) : guiaInicio()), inNot: dosInicio, inMais: openMais, inGps: gpsAjuda });
   inicioMede();
 }
 function inicioMede() { const h = $('#inicio').offsetHeight; if (h) document.documentElement.style.setProperty('--inih', h + 'px'); }
 /* mapa aberto a partir de uma pendência: sobra só o botão de voltar */
 function verNoMapa() {
-  if (!modoSimples()) return toast('Toque em "Resolver meu CAR" para voltar.', 5000);
+  DOS.volta = null; G.mapa = true; guiaBotao();
+  if (!modoSimples()) return; // no técnico, o botão verde já diz como voltar
   document.body.classList.add('vermapa'); inicioMede();
 }
 $('#inVolta').onclick = () => $('#btnGuia').onclick();

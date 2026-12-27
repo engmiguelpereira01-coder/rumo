@@ -1,12 +1,12 @@
 /* Service worker do Rumo · CARTOGRIM: app offline + cache das imagens de satélite */
-const VERSION = 'cc-v78';
+const VERSION = 'cc-v84';
 const SHELL = [
   './icons/rumo-180-v2.png', './icons/rumo-192-v2.png', './icons/rumo-512-v2.png',
   './icons/icon-maskable-192.png',
   './icons/icon-maskable-512.png',
   './fonts/archivo-latin-wdth-normal.woff2',
   './lib/leaflet-rotate.js',
-  './', 'index.html', 'privacidade.html', 'style.css?v=cc-v78', 'app.js?v=cc-v78', 'guia.js?v=cc-v78', 'dossie.js?v=cc-v78', 'manifest.webmanifest',
+  './', 'index.html', 'privacidade.html', 'style.css?v=cc-v84', 'app.js?v=cc-v84', 'guia.js?v=cc-v84', 'dossie.js?v=cc-v84', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',
@@ -30,15 +30,22 @@ self.addEventListener('fetch', (e) => {
   const req = e.request; if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
+  // Data da imagem de satélite: só rede
+  if (url.pathname.endsWith('/identify')) return;
+
   // Imagens de mapa: cache primeiro, guarda o que for vendo
   if (TILE_HOSTS.some((h) => url.hostname.endsWith(h))) {
     e.respondWith(caches.open('cc-tiles').then(async (c) => {
-      const hit = await c.match(req.url);
+      // o parâmetro blankTile não entra na chave: as imagens guardadas pelas versões anteriores continuam valendo
+      const chave = req.url.replace('?blankTile=false', '');
+      let hit = await c.match(chave);
+      // versões anteriores guardavam também o quadro cinza "Map data not yet available" (sempre 2521 bytes)
+      if (hit && chave !== req.url && +url.pathname.split('/tile/')[1]?.split('/')[0] > 12 && (await hit.clone().blob()).size === 2521) { c.delete(chave); hit = null; }
       // pedido com CORS (minimapa da foto) não pode receber cópia "opaca": busca de novo na rede
       if (hit && !(req.mode === 'cors' && hit.type === 'opaque')) return hit;
       try {
         const r = await fetch(req);
-        if (r.ok || r.type === 'opaque') c.put(req.url, r.clone());
+        if (r.ok || r.type === 'opaque') c.put(chave, r.clone());
         return r;
       } catch (err) { return new Response('', { status: 504 }); }
     }));

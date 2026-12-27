@@ -8,21 +8,23 @@
 <meta name="theme-color" content="#f2f4f3">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<!-- não voltar para "black-translucent": o iOS 26+ põe uma névoa no topo e encurta a página -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Rumo">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/rumo-180-v2.png">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="style.css?v=cc-v78">
+<link rel="stylesheet" href="style.css?v=cc-v84">
 </head>
 <body>
+<div class="topo-ios" aria-hidden="true"></div>
 <div id="map"></div>
 
 <!-- Barra de leitura do GPS (topo) -->
 <header id="topbar" class="topbar">
   <button id="btnLogo" class="tb-logo" aria-describedby="dicaLogo"><b>Rumo</b> <small>CARTOGRIM</small></button>
-  <div class="cell" role="button" tabindex="0" aria-describedby="dicaQual"><small id="srcLbl">Precisão</small><b><span id="gpsDot" class="dot"></span><span id="gpsAcc">—</span></b></div>
+  <div class="cell" role="button" tabindex="0" aria-describedby="dicaQual"><small id="srcLbl">Precisão do GPS</small><b><span id="gpsDot" class="dot"></span><span id="gpsAcc">—</span><i id="gpsNota"></i></b></div>
   <div class="cell" role="button" tabindex="0" aria-describedby="dicaQual" data-tec><small id="altLbl">Altitude</small><b id="gpsAlt">—</b></div>
   <div class="cell" role="button" tabindex="0" aria-describedby="dicaQual" data-tec><small id="exLbl">Fuso</small><b id="exVal">—</b></div>
   <button id="btnSearch" class="tb-search" aria-label="Buscar"><svg class="ph" viewBox="0 0 256 256" aria-hidden="true"><path d="M232.49,215.51,185,168a92.12,92.12,0,1,0-17,17l47.53,47.54a12,12,0,0,0,17-17ZM44,112a68,68,0,1,1,68,68A68.07,68.07,0,0,1,44,112Z"/></svg></button>
@@ -37,7 +39,7 @@
 </div>
 
 <!-- Caminho guiado do produtor -->
-<button id="btnGuia" class="gchama">Resolver meu CAR</button>
+<button id="btnGuia" class="gchama hidden">Continuar meu CAR</button>
 
 <!-- Início do modo simples: o que o produtor veio fazer -->
 <section id="inicio" class="inicio" aria-label="Início">
@@ -90,8 +92,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="app.js?v=cc-v78"></script>
-<script src="guia.js?v=cc-v78"></script>
-<script src="dossie.js?v=cc-v78"></script>
+<script src="app.js?v=cc-v84"></script>
+<script src="guia.js?v=cc-v84"></script>
+<script src="dossie.js?v=cc-v84"></script>
 </body>
 </html>

@@ -478,7 +478,7 @@ input[type=text]:focus,textarea:focus,select:focus{border:2px solid var(--verde)
 .editbar{top:auto;bottom:max(var(--safe-b),12px);z-index:890;display:block;padding:14px 14px 6px;border-radius:20px;background:#fff;color:var(--mata);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:0 8px 30px rgba(0,0,0,.35)}
 .editbar b{font-size:17px}.editbar p{margin:4px 0 0;font-size:15px;line-height:1.4}.editbar #evSit{color:var(--mata);margin-bottom:12px}
 .editando .nav,.editando .gpsbox,.editando .inicio{display:none!important}
-.editando .ctl{bottom:calc(var(--edh,180px) + 28px)}
+.editando .ctl{bottom:calc(var(--edh,180px) + max(var(--safe-b),12px) + 16px)}
 .editando .leaflet-bottom.leaflet-left{bottom:auto;top:calc(var(--safe-t) + 80px)}
 /* modo simples */
 .inicio{display:none}
@@ -486,6 +486,7 @@ input[type=text]:focus,textarea:focus,select:focus{border:2px solid var(--verde)
 .simples .nav,.simples .gpsbox,.simples .collect,.simples #btnGuia,.simples .ctl #btnLayers,.simples .ctl #btnRumo,.simples .topbar [data-tec]{display:none}
 .simples .topbar .cell{flex:1}
 .guiando .inicio{display:none!important}
+.ingps{display:block;width:100%;margin:0 0 12px;padding:11px 13px;border:0;border-radius:12px;background:#fdf5e3;color:#5a4410;font-size:15px;line-height:1.4;text-align:left}
 .inq{margin:0 0 12px 4px;font-size:22px;font-weight:700;letter-spacing:-.015em}
 .inop{display:flex;align-items:center;gap:14px;width:100%;min-height:78px;padding:14px 16px;margin-bottom:10px;border-radius:18px;background:#fff;color:var(--mata);text-align:left;box-shadow:inset 0 0 0 1px var(--linha)}
 .inop .ic{width:32px;height:32px;margin:0;color:var(--verde)}
@@ -497,8 +498,41 @@ input[type=text]:focus,textarea:focus,select:focus{border:2px solid var(--verde)
 .vermapa #inOpcoes{display:none}.vermapa #inVolta{display:flex;min-height:54px;font-size:17px}
 .simples.vermapa .inicio{background:none;box-shadow:none;padding:0}
 .simples{--navh:12px}
-.simples .ctl{bottom:calc(var(--inih,290px) + 28px)}
-.simples.guiando .ctl{bottom:270px}.simples.editando .ctl{bottom:calc(var(--edh,180px) + 28px)}
-.simples .leaflet-bottom.leaflet-left{bottom:calc(var(--inih,290px) + 20px)}
+.simples .ctl{bottom:calc(var(--inih,290px) + max(var(--safe-b),12px) + 16px)}
+.simples.guiando .ctl{bottom:270px}.simples.editando .ctl{bottom:calc(var(--edh,180px) + max(var(--safe-b),12px) + 16px)}
+.simples .leaflet-bottom.leaflet-left{bottom:calc(var(--inih,290px) + max(var(--safe-b),12px) + 8px)}
 .simples.guiando .leaflet-bottom.leaflet-left,.simples.editando .leaflet-bottom.leaflet-left{bottom:auto;top:calc(var(--safe-t) + 80px)}
 @media (max-height:620px){.inop{min-height:62px;padding:9px 14px}.inq{font-size:19px;margin-bottom:8px}}
+
+/* ---------- v81: topo e rodapé no iPhone ---------- */
+/* leitura do topo: cada célula ocupa o que o texto pede ("Alt. ±30 m" não corta) */
+.topbar .cell{flex:1 1 auto}
+.topo-ios{display:none}
+/* só no app instalado no iPhone (Android e navegador comum não entram aqui) */
+@supports (-webkit-touch-callout:none){@media (display-mode:standalone){
+  /* ícone antigo ("black-translucent"): o iOS abre a página mais curta, na altura da barra do relógio,
+     e sobra uma faixa vazia embaixo. A raiz mais alta faz ele usar a tela toda. No ícone novo o recuo é 0 e nada muda. */
+  html,body{height:max(100%,min(100lvh,calc(100% + env(safe-area-inset-top,0px))));overflow:hidden;background:#0e1f16}
+  /* ícone novo: o iOS pinta a barra do relógio com a cor desta tira, em vez da névoa. A tira não aparece na tela. */
+  .topo-ios{display:block;position:fixed;top:0;left:0;right:0;height:12px;z-index:9999;pointer-events:none;background-color:#0e1f16;background-clip:text;-webkit-background-clip:text}
+  /* menu mais perto da borda, sem encostar no traço do iPhone */
+  .nav{bottom:max(calc(env(safe-area-inset-bottom,0px) - 12px),12px)}
+}}
+
+/* ---------- v84: nota da precisão do GPS ---------- */
+.topbar .cell #gpsNota{font-style:normal;font-size:14px;font-weight:500}
+#gpsNota:empty{display:none}
+.topbar.medio .dot{background:#ffe08a}
+/* modo técnico tem altitude e fuso ao lado: letra um pouco menor e a cor vai para a palavra, no lugar da bolinha */
+@media (max-width:460px){
+  body:not(.simples) .topbar .cell{padding-left:3px;padding-right:3px}
+  body:not(.simples) .topbar .cell small{font-size:11px}
+  body:not(.simples) .topbar .cell b{font-size:15px;gap:4px}
+  body:not(.simples) .topbar .cell #gpsNota{font-size:13px;font-weight:600}
+  body:not(.simples) .topbar .dot{display:none}
+  body:not(.simples) .topbar:is(.ok,.rtk) #gpsNota{color:#7fe08f}
+  body:not(.simples) .topbar.medio #gpsNota{color:#ffe08a}
+  body:not(.simples) .topbar.bad #gpsNota{color:#ffb020}
+}
+@media (max-width:380px){body:not(.simples) .topbar .cell :is(small,b){letter-spacing:-.025em}body:not(.simples) .topbar .tb-logo{padding:0 6px 0 11px}body:not(.simples) .topbar .cell small{font-size:10.5px}body:not(.simples) .topbar .cell b{font-size:14.5px}body:not(.simples) .topbar .cell #gpsNota{font-size:12.5px}body:not(.simples) .topbar .cell{padding-left:2px;padding-right:2px}}
+@media (max-width:340px){body:not(.simples) .topbar .cell:has(#exVal){display:none}body:not(.simples) .topbar .cell :is(small,b){letter-spacing:-.03em}body:not(.simples) .topbar .cell b{font-size:13.5px;gap:3px}body:not(.simples) .topbar .cell small{font-size:10px}body:not(.simples) .topbar .tb-logo{padding:0 4px 0 9px}body:not(.simples) .topbar .tb-search{margin-left:1px}} /* o fuso continua no cartão de coordenadas, em UTM */

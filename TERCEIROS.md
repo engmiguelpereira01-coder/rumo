@@ -11,4 +11,4 @@
 | Phosphor Icons | Ícones | MIT |
 | Archivo (fonte) | Marca e rótulos do mapa | SIL Open Font License 1.1 |
 
-Dados de mapa exibidos no app: imagens de satélite Esri World Imagery (Esri, Maxar, Earthstar Geographics), hidrografia da ANA e camadas do SICAR. Cada fonte tem seus termos de uso, e o crédito aparece no mapa.
+Dados de mapa exibidos no app: imagens de satélite Esri World Imagery (Esri, Vantor, Earthstar Geographics), hidrografia da ANA e camadas do SICAR. Cada fonte tem seus termos de uso, e o crédito aparece no mapa.

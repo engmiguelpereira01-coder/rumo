@@ -234,7 +234,7 @@ async function abrirTrabalho(id) {
   localStorage.setItem('cc_proj', id);
   S.features = (await DB.all('features')).filter((f) => f.proj === id);
   drawFeatures(); if (S.features.length) { try { map.fitBounds(featLayer.getBounds(), { padding: [60, 60], maxZoom: 18 }); } catch (e) {} }
-  toast(`Trabalho: ${PJ.info().nome}`);
+  toast(`Trabalho: ${PJ.info().nome}`); window.guiaBotao?.();
 }
 async function openTrabalhos() {
   const todas = await DB.all('features'), l = PJ.lista().sort((a, b) => (b.usado || b.criado) - (a.usado || a.criado)), cur = PJ.atual();
@@ -307,9 +307,25 @@ const S = {
 /* ---------------- mapa ---------------- */
 const map = L.map('map', { zoomControl: false, attributionControl: true, maxZoom: 20, rotate: true, bearing: 0, touchRotate: false, shiftKeyRotate: false, rotateControl: false })
   .setView(CFG.center, CFG.zoom);
+// antes das camadas: mudar a posição depois faz o Leaflet contar o crédito em dobro, e o da Esri ficava no mapa de ruas
+map.attributionControl.setPrefix(false); map.attributionControl.setPosition('bottomleft');
 
+const ESRI_IMG = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
+/* Em área rural a imagem da Esri costuma acabar no zoom 17. Com blankTile=false o serviço responde 404 em vez do quadro
+   cinza "Map data not yet available", e aqui o pedaço que falta vira a imagem do zoom anterior ampliada. */
+const SatEsri = L.TileLayer.extend({
+  createTile(c, done) { const t = L.TileLayer.prototype.createTile.call(this, c, done); t._c = { x: c.x, y: c.y, z: c.z }; t._sobe = 0; return t; },
+  _tileOnError(done, t, e) {
+    const c = t._c, k = (t._sobe || 0) + 1;
+    if (!c || k > 6 || c.z - k < 1) return L.TileLayer.prototype._tileOnError.call(this, done, t, e);
+    t._sobe = k;
+    const n = 2 ** k, lado = this.getTileSize().x, x = Math.floor(c.x / n), y = Math.floor(c.y / n), dx = (c.x - x * n) * lado, dy = (c.y - y * n) * lado;
+    Object.assign(t.style, { width: lado * n + 'px', height: lado * n + 'px', marginLeft: -dx + 'px', marginTop: -dy + 'px', clip: `rect(${dy}px ${dx + lado}px ${dy + lado}px ${dx}px)` });
+    t.src = L.Util.template(this._url, { z: c.z - k, x, y });
+  },
+});
 const BASES = {
-  sat: { nome: 'Satélite (Esri)', layer: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, crossOrigin: true, attribution: 'Imagem © Esri, Maxar, Earthstar Geographics' }) },
+  sat: { nome: 'Satélite (Esri)', layer: new SatEsri(ESRI_IMG + '/tile/{z}/{y}/{x}?blankTile=false', { maxZoom: 20, maxNativeZoom: 19, crossOrigin: true, attribution: '<span id="imgData"></span>© Esri, Vantor, Earthstar Geographics' }) },
   osm: { nome: 'Ruas (OpenStreetMap)', layer: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, crossOrigin: true, attribution: '© OpenStreetMap' }) },
   topo: { nome: 'Topográfico (Esri)', layer: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: '© Esri' }) },
 };
@@ -357,7 +373,6 @@ const STY = {
 };
 
 /* créditos do mapa sempre visíveis, logo acima do cartão de coordenadas */
-map.attributionControl.setPrefix(false); map.attributionControl.setPosition('bottomleft');
 function placeAttribution() {
   // créditos do mapa (obrigatórios pela Esri) sempre logo acima do cartão de coordenadas, pela mesma conta do CSS
   const card = $('#gpsBox'); if (!card) return;
@@ -375,22 +390,36 @@ function startGPS() {
   if (!('geolocation' in navigator)) { $('#gpsLL').textContent = 'GPS indisponível neste aparelho'; return; }
   navigator.geolocation.watchPosition(onPos, (e) => {
     S.gpsErro = Date.now(); if (S.mode === 'guia') guiaPos();
-    $('#gpsAcc').textContent = 'sem GPS'; $('#gpsLL').textContent = e.code === 1 ? 'Localização bloqueada' : 'Sem sinal de GPS'; $('#gpsUTM').textContent = e.code === 1 ? 'Permita o acesso à localização. Dá para marcar tocando no mapa.' : '';
+    if (S.gpsCod !== e.code) { S.gpsCod = e.code; window.inicioAtualiza?.(); }
+    $('#gpsAcc').textContent = 'sem GPS'; $('#gpsNota').textContent = ''; $('#gpsLL').textContent = e.code === 1 ? 'Localização bloqueada' : 'Sem sinal de GPS'; $('#gpsUTM').textContent = e.code === 1 ? 'Permita o acesso à localização. Dá para marcar tocando no mapa.' : '';
   }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
 }
+/* nota da precisão, para leitura rápida. "Fraca" começa onde o app deixa de gravar cantos e pontos do CAR (±15 m) */
+const notaGPS = (acc) => (acc < 1 ? 'ótima' : Math.round(acc) <= 8 ? 'boa' : acc <= 15 ? 'média' : 'fraca');
 /* fonte provável da posição, estimada pela precisão (o navegador não informa FIX/FLOAT) */
 function fonteGPS(acc) {
-  if (acc == null) return { curta: 'Precisão', nome: 'Sem posição', txt: '' };
-  if (acc < 0.05) return { curta: 'RTK provável', nome: 'RTK FIX provável', txt: 'Precisão centimétrica: o celular está recebendo a posição de um receptor GNSS com correção RTK, provavelmente em FIX.' };
-  if (acc < 1) return { curta: 'Correção', nome: 'Correção DGNSS ou RTK FLOAT provável', txt: 'Precisão abaixo de 1 m: típico de receptor externo com correção (DGNSS, SBAS ou RTK ainda em FLOAT).' };
-  return { curta: 'Celular', nome: 'GPS do celular', txt: 'Precisão de metros: posição do GNSS do próprio celular, sem correção. Serve para reconhecimento e croqui, não para levantamento cadastral.' };
+  if (acc == null) return { nome: 'Sem posição', txt: '' };
+  if (acc < 0.05) return { nome: 'RTK FIX provável', txt: 'Precisão centimétrica: o celular está recebendo a posição de um receptor GNSS com correção RTK, provavelmente em FIX.' };
+  if (acc < 1) return { nome: 'Correção DGNSS ou RTK FLOAT provável', txt: 'Precisão abaixo de 1 m: típico de receptor externo com correção (DGNSS, SBAS ou RTK ainda em FLOAT).' };
+  return { nome: 'GPS do celular', txt: 'Precisão de metros: posição do GNSS do próprio celular, sem correção. Serve para reconhecimento e croqui, não para levantamento cadastral.' };
+}
+/* localização negada: o navegador não pergunta de novo, então a pessoa precisa liberar nos ajustes */
+const ehIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+function gpsAjuda() {
+  openSheet(`<h2>Permitir a localização</h2><p>Sem ela, o app não sabe onde você está e as fotos ficam sem coordenada.</p>
+    ${ehIOS ? '<p>1. Abra os <b>Ajustes</b> do iPhone.<br>2. Toque em <b>Privacidade e Segurança</b> e em <b>Serviços de Localização</b>. Deixe ligado.<br>3. Toque em <b>Sites do Safari</b> e escolha <b>Durante o Uso do App</b>.<br>4. Volte ao Rumo e toque no botão abaixo.</p>'
+    : '<p>1. Veja se a <b>localização do celular</b> está ligada.<br>2. Abra as <b>Configurações</b> do celular e toque em <b>Apps</b>.<br>3. Escolha o <b>Rumo</b>. Se ele não estiver na lista, escolha o navegador, como o <b>Chrome</b>.<br>4. Toque em <b>Permissões</b>, em <b>Localização</b>, e permita.<br>5. Volte ao Rumo e toque no botão abaixo.</p><p class="s">Se você abriu pelo navegador, toque também no ícone ao lado do endereço do site e permita a localização.</p>'}
+    <button class="btn" id="gpsDeNovo">Já permiti, tentar de novo</button>`);
+  $('#gpsDeNovo').onclick = () => location.reload();
 }
 function openQualidade() {
+  if (S.gpsCod === 1) return gpsAjuda();
   const g = S.gps, f = fonteGPS(g?.acc);
   const idade = g ? Math.max(0, Math.round((Date.now() - g.time) / 1000)) : null;
   openSheet(`<h2>Qualidade da posição</h2>
-    <div class="memo" style="line-height:1.9"><b>${f.nome}</b><br>Precisão horizontal: ${g ? '±' + accTxt(g.acc) : '—'}<br>Precisão vertical: ${g?.altAcc != null ? '±' + accTxt(g.altAcc) : 'não informada pelo aparelho'}<br>Altitude: ${g?.alt != null ? fmt(g.alt, 1) + ' m (elipsoidal ou do aparelho)' : 'não informada'}<br>Última leitura: ${idade == null ? '—' : idade < 2 ? 'agora' : `há ${idade} s`}</div>
+    <div class="memo" style="line-height:1.9"><b>${f.nome}</b><br>Precisão horizontal: ${g ? `±${accTxt(g.acc)}, ${notaGPS(g.acc)}` : '—'}<br>Precisão vertical: ${g?.altAcc != null ? '±' + accTxt(g.altAcc) : 'não informada pelo aparelho'}<br>Altitude: ${g?.alt != null ? fmt(g.alt, 1) + ' m (elipsoidal ou do aparelho)' : 'não informada'}<br>Última leitura: ${idade == null ? '—' : idade < 2 ? 'agora' : `há ${idade} s`}</div>
     <p>${f.txt}</p>
+    ${g ? `<p>${g.acc < 1 ? '' : `±${accTxt(g.acc)} é a distância que a posição pode estar do lugar certo. Não é defeito: todo celular tem essa margem. `}Quanto menor o número, melhor. No celular: até 8 m é boa, até 15 m é média, acima disso é fraca.</p>` : ''}
     <p class="s">O navegador não informa o estado FIX/FLOAT, o número de satélites nem o PDOP. A fonte acima é estimada pela precisão. Para ver o estado real da solução, use o app do receptor.</p>
     <button class="opt go" id="qGnss"><span class="oi">${IC.ant}</span><div><b>Usar receptor GNSS externo</b><small>Passo a passo para Android e iPhone</small></div></button>`);
   $('#qGnss').onclick = openGNSS;
@@ -415,12 +444,13 @@ function renderCard() { const t = cardTexto(); if (!t) return; $('#gpsFmt').text
 function onPos(p) {
   const { latitude: lat, longitude: lng, accuracy: acc, altitude: alt } = p.coords;
   S.gps = { lat, lng, acc, alt, altAcc: p.coords.altitudeAccuracy ?? null, time: p.timestamp }; S.gpsVisto = Date.now();
+  if (S.gpsCod) { S.gpsCod = 0; window.inicioAtualiza?.(); }
   const u = toUTM(lat, lng);
   renderCard(); $('#gpsUTM').textContent = '';
   $('#gpsAcc').textContent = `±${accTxt(acc)}`;
   $('#gpsAlt').textContent = alt != null ? `${Math.round(alt)} m` : '—';
   $('#altLbl').textContent = S.gps.altAcc != null && alt != null ? `Alt. ±${accTxt(S.gps.altAcc)}` : 'Altitude';
-  $('#srcLbl').textContent = modoSimples() ? 'Erro do GPS' : fonteGPS(acc).curta; $('#exVal').textContent = `${u.zone}${u.hemi}`;
+  $('#gpsNota').textContent = notaGPS(acc); $('#topbar').classList.toggle('medio', notaGPS(acc) === 'média'); $('#exVal').textContent = `${u.zone}${u.hemi}`;
   const box = $('#gpsBox'); box.classList.toggle('bad', acc > 15); box.classList.toggle('ok', acc <= 15 && acc >= 1); box.classList.toggle('rtk', acc < 1); const tb = $('#topbar'); tb.classList.toggle('bad', acc > 15); tb.classList.toggle('ok', acc <= 15 && acc >= 1); tb.classList.toggle('rtk', acc < 1);
   if (!gpsMarker) {
     gpsCircle = L.circle([lat, lng], { radius: acc, color: '#2f80ed', weight: 1, fillOpacity: 0.12, interactive: false }).addTo(map);
@@ -499,7 +529,7 @@ function abtn(label, fn, cls = '') {
 function renderAction() {
   const bar = $('#actionBar'), info = $('#actionInfo'), btns = $('#actionBtns');
   btns.innerHTML = '';
-  $('#btnGuia').classList.toggle('hidden', S.mode !== 'nav'); $('#inicio').classList.toggle('hidden', S.mode !== 'nav');
+  window.guiaBotao?.(); $('#inicio').classList.toggle('hidden', S.mode !== 'nav');
   if (S.mode === 'nav' || S.mode === 'guia') { bar.classList.add('hidden'); return; }
   bar.classList.remove('hidden');
   $('#actionTitle').textContent = { point: 'Coletar ponto', line: 'Desenhar divisa', polygon: 'Desenhar perímetro', track: 'Trilha', goto: `Ir até ${S.target?.label || 'o ponto'}` }[S.mode];
@@ -955,8 +985,9 @@ async function photoURL(id) {
 }
 
 /* ---------------- folhas ---------------- */
-function openSheet(html) {
-  document.body.classList.remove('semnav', 'vermapa');
+// o menu de baixo só fica à vista nas telas das próprias abas (aba = true); nas outras ele cobriria os botões
+function openSheet(html, aba = false) {
+  document.body.classList.toggle('semnav', !aba); document.body.classList.remove('vermapa');
   $('#sheetBody').innerHTML = '<button class="sx" aria-label="Fechar" onclick="closeSheet()"><svg class="ph" viewBox="0 0 256 256" aria-hidden="true"><path d="M208.49,191.51a12,12,0,0,1-17,17L128,145,64.49,208.49a12,12,0,0,1-17-17L111,128,47.51,64.49a12,12,0,0,1,17-17L128,111l63.51-63.52a12,12,0,0,1,17,17L145,128Z"/></svg></button>' + html; $('#sheetBody .sx').onclick = closeSheet;
   const aberta = !$('#sheet').classList.contains('hidden');
   if (!aberta) closeSheet._volta = document.activeElement;
@@ -982,7 +1013,7 @@ $('#sheetBg').onclick = closeSheet;
 /* camadas */
 $('#btnLayers').onclick = () => {
   let h = '<h2>Camadas</h2><h3>Mapa base</h3>';
-  for (const [k, b] of Object.entries(BASES)) h += `<button class="opt ${k === baseAtual ? 'sel' : ''}" data-base="${k}">${b.nome}</button>`;
+  for (const [k, b] of Object.entries(BASES)) h += `<button class="opt ${k === baseAtual ? 'sel' : ''}" data-base="${k}"><div>${b.nome}${k === 'sat' ? '<small id="imgDet"></small>' : ''}</div></button>`;
   h += '<h3>Sobreposições</h3>';
   for (const [k, o] of Object.entries(OVER)) h += `<button class="opt ${overAtivos.has(k) ? 'sel' : ''}" data-over="${k}"><div>${overAtivos.has(k) ? IC.on : IC.off} ${o.nome}${o.nota ? `<small>${o.nota}</small>` : ''}</div></button>`;
   h += `<h3>Arquivos</h3>
@@ -993,7 +1024,7 @@ $('#btnLayers').onclick = () => {
   openSheet(h);
   document.querySelectorAll('[data-base]').forEach((b) => b.onclick = () => {
     map.removeLayer(BASES[baseAtual].layer); baseAtual = b.dataset.base; BASES[baseAtual].layer.addTo(map).bringToBack();
-    localStorage.setItem('cc_base', baseAtual); $('#btnLayers').click();
+    localStorage.setItem('cc_base', baseAtual); imgBusca(); $('#btnLayers').click();
   });
   document.querySelectorAll('[data-over]').forEach((b) => b.onclick = () => {
     const k = b.dataset.over;
@@ -1003,7 +1034,43 @@ $('#btnLayers').onclick = () => {
   $('#optImport').onclick = () => $('#importInput').click();
   if ($('#optClearImport')) $('#optClearImport').onclick = () => { importLayer.clearLayers(); S.imports = []; S.fences = []; S.inside = new Set(); localStorage.removeItem('cc_imports'); closeSheet(); };
   $('#optOffline').onclick = downloadArea;
+  imgMostra();
 };
+
+/* data da imagem de satélite no centro da tela, pela ficha que a própria Esri publica (consulta "identify") */
+const IMG = { atual: null, cache: new Map(), timer: null, vez: 0 };
+const imgPeriodo = (d) => (!d ? '' : d.de === d.ate ? `de ${d.ate}` : `entre ${d.de} e ${d.ate}`);
+function imgMostra() {
+  const d = baseAtual === 'sat' ? IMG.atual : null, a = $('#imgData'), s = $('#imgDet');
+  if (a) a.textContent = d ? `Imagem ${imgPeriodo(d)} · ` : 'Imagem ';
+  if (s) s.textContent = d ? `Neste local, a imagem é ${imgPeriodo(d)}${d.res ? `, com detalhe de ${String(d.res).replace('.', ',')} m` : ''}. Mudança depois disso não aparece. Se o mapa já estava guardado no celular, a imagem pode ser mais antiga.` : 'A data da imagem aparece com internet e o mapa aproximado.';
+}
+/* registros da Esri → a imagem usada no zoom z (ou a do zoom mais próximo abaixo, que é a que o app amplia) */
+function imgEscolhe(results, z) {
+  const l = (results || []).map((r) => r.attributes || {}).map((a) => ({ d: /^\d{8}$/.test(a['DATE (YYYYMMDD)']) ? a['DATE (YYYYMMDD)'] : null, res: +a['RESOLUTION (M)'] || null, min: +a.MinMapLevel, max: +a.MaxMapLevel, ordem: +a.DrawOrder || 0 })).filter((a) => a.min <= z);
+  if (!l.length) return null;
+  const topo = Math.min(z, Math.max(...l.map((a) => a.max))), noZoom = l.filter((a) => a.max >= topo), ord = Math.max(...noZoom.map((a) => a.ordem)), v = noZoom.filter((a) => a.ordem === ord);
+  if (v.some((a) => !a.d)) return null;
+  const ds = v.map((a) => a.d).sort(), br = (s) => `${s.slice(6)}/${s.slice(4, 6)}/${s.slice(0, 4)}`;
+  return { de: br(ds[0]), ate: br(ds[ds.length - 1]), res: v.length === 1 ? v[0].res : null };
+}
+async function imgBusca() {
+  const vez = ++IMG.vez, c = map.getCenter(), z = Math.min(19, Math.round(map.getZoom()));
+  if (baseAtual !== 'sat' || z < 12) { IMG.atual = null; return imgMostra(); }
+  const t = map.project(c, 17).divideBy(256).floor(), k = `${z}/${t.x}/${t.y}`;
+  if (IMG.cache.has(k)) { IMG.atual = IMG.cache.get(k); return imgMostra(); }
+  IMG.atual = null; imgMostra(); // nunca deixa na tela a data de outro lugar
+  if (navigator.onLine === false) return;
+  try {
+    const x = c.lng.toFixed(5), y = c.lat.toFixed(5), e = 0.001;
+    const r = await fetch(`${ESRI_IMG}/identify?f=json&geometry=${x},${y}&geometryType=esriGeometryPoint&sr=4326&layers=all:0,2,3&tolerance=0&mapExtent=${+x - e},${+y - e},${+x + e},${+y + e}&imageDisplay=400,400,96&returnGeometry=false`);
+    const j = await r.json(); if (!r.ok || !j.results) return;
+    const d = imgEscolhe(j.results, z); IMG.cache.set(k, d);
+    if (vez === IMG.vez) { IMG.atual = d; imgMostra(); }
+  } catch (e) { /* sem internet ou serviço fora: fica sem data */ }
+}
+const imgAgenda = () => { clearTimeout(IMG.timer); IMG.timer = setTimeout(imgBusca, 700); };
+map.on('moveend baselayerchange', imgAgenda); window.addEventListener('online', imgAgenda); imgAgenda();
 
 /* importar KML / GeoJSON (só visualização) */
 $('#importInput').onchange = async (ev) => {
@@ -1174,7 +1241,7 @@ async function openList() {
       <div class="s">${featSummary(f)}</div><div class="s">${nowStr(new Date(f.created))}${f.photos.length ? ` · ${f.photos.length} foto(s)` : ''}</div>
       <div class="acts"><button data-a="ver" data-id="${f.id}">Ver no mapa</button><button data-a="abrir" data-id="${f.id}">Detalhes</button></div></div>`;
   }
-  openSheet(h);
+  openSheet(h, true);
   document.querySelectorAll('[data-a]').forEach((b) => b.onclick = () => {
     const f = S.features.find((x) => x.id === b.dataset.id);
     if (b.dataset.a === 'ver') { closeSheet(); zoomTo(f); } else openItem(f.id);
@@ -1195,7 +1262,7 @@ function openFerramentas() {
     ${linha('id="tCar"', IC.doc, 'laranja', 'Meu CAR no mapa')}
     <h3>Arquivos e equipamento</h3>
     ${linha('id="tImp"', IC.folder, 'azul', 'Abrir KML, KMZ, CSV ou PDF')}
-    ${linha('id="tGnss"', IC.ant, 'roxo', 'Receptor GNSS externo')}`);
+    ${linha('id="tGnss"', IC.ant, 'roxo', 'Receptor GNSS externo')}`, true);
   $('#tCalc').onclick = () => openCalc(); $('#tIr').onclick = () => openCalc('conv'); $('#tAmb').onclick = () => openAmbiental();
   $('#tGuia').onclick = guiaInicio; $('#tNot').onclick = dosInicio; $('#tCar').onclick = () => abrirMeuCar(); $('#tImp').onclick = () => $('#importInput').click(); $('#tGnss').onclick = openGNSS;
 }
@@ -1225,7 +1292,7 @@ function openMais() {
     ${linha('id="mCod"', IC.doc, 'cinza', 'Código aberto', 'GitHub')}
     <h3>Sobre</h3><p><span class="brand">CARTOGRIM <span>ENGENHARIA</span></span><br>Topografia, georreferenciamento (SIGEF/INCRA), CAR, REURB, usucapião, drone e geoprocessamento em todo o Pará.<br>
     <a href="${CFG.site}" target="_blank">${CFG.site.replace('https://', '')}</a> · ${CFG.instagram} · <a href="privacidade.html" target="_blank">Privacidade</a></p>
-    <div class="warn">Coordenadas de celular têm precisão de metros. Servem para reconhecimento, croqui e o CAR, que é autodeclaratório. Não servem para georreferenciamento no SIGEF, retificação de matrícula ou demarcação, que exigem levantamento com receptor GNSS e responsável técnico.</div>`);
+    <div class="warn">Coordenadas de celular têm precisão de metros. Servem para reconhecimento, croqui e o CAR, que é autodeclaratório. Não servem para georreferenciamento no SIGEF, retificação de matrícula ou demarcação, que exigem levantamento com receptor GNSS e responsável técnico.</div>`, true);
   $('#mModo').onclick = modoTroca; $('#mAj').onclick = openSettings; $('#mPerfil').onclick = openPerfil; $('#mNova').onclick = openTrabalhos; $('#mOrc').onclick = () => askQuote(null);
   if ($('#mInst')) $('#mInst').onclick = () => $('#btnInstall').click();
   $('#mCod').onclick = () => openSheet(`<h2>Código aberto</h2><p>O Rumo é software livre, publicado pela CARTOGRIM ENGENHARIA sob a licença GNU AGPL 3.0. Qualquer pessoa pode usar, estudar, modificar e redistribuir.</p><p>O nome CARTOGRIM e o logotipo não fazem parte da licença.</p>${linha('id="cdRumo"', IC.doc, 'cinza', 'Código do Rumo')}${linha('id="cdPre"', IC.doc, 'cinza', 'Código do Pré-CAR')}`) || ($('#cdRumo').onclick = () => window.open('https://github.com/engmiguelpereira01-coder/rumo', '_blank'), $('#cdPre').onclick = () => window.open('https://github.com/engmiguelpereira01-coder/pre-car', '_blank'));
@@ -2110,7 +2177,7 @@ const CAR_CAMADA_DO_ITEM = { desmatamento: ['desmatamento', 'alerta'], embargo: 
 const CAR_EXPLICA = {
   desmatamento: 'Tem área desmatada dentro do imóvel depois de julho de 2008. Isso pode exigir a recuperação da área e pode travar crédito rural.',
   embargo: 'Parte do imóvel está embargada por órgão ambiental. Enquanto o embargo existir, essa área não pode ser usada e o banco pode negar crédito.',
-  reserva_legal: 'A Reserva Legal está menor que o mínimo que a lei pede. Vai ser preciso recuperar ou compensar a diferença.',
+  reserva_legal: 'A Reserva Legal declarada no CAR precisa ser conferida. Pode ser erro no cadastro, vegetação que não é floresta ou falta de mata de verdade. Só depois da conferência dá para saber se é preciso recuperar alguma área.',
   app: 'Tem rio ou igarapé no imóvel ou encostado nele. A faixa de mata que a lei protege na beira (APP) muda com a largura do rio, e as bases usadas aqui não confirmam essa largura. Confira no terreno se a largura e a faixa do CAR estão certas.',
   sobreposicao: 'O desenho do seu imóvel entra no desenho de outro CAR. Quase sempre se resolve conferindo as divisas no terreno e corrigindo o CAR.',
   areas_protegidas: 'O imóvel encosta ou entra em Unidade de Conservação, Terra Indígena ou assentamento. Isso precisa de orientação técnica.',
@@ -2243,7 +2310,7 @@ function mostrarCar(res, pdf) {
 
 function numeroDoItem(res, id) {
   const g = res.geojson || {}, im = res.imovel || {};
-  if (id === 'reserva_legal' && im.rl_deficit_ha > 0) return `Faltam ${haTxt(im.rl_deficit_ha)} de Reserva Legal.`;
+  if (id === 'reserva_legal' && im.rl_diferenca_80_ha > 0.01 * im.area_ha) return `A Reserva Legal declarada fica ${haTxt(im.rl_diferenca_80_ha)} abaixo de 80% do imóvel. Isso ainda não quer dizer que falta mata.`;
   if (id === 'desmatamento' && im.desmatamento_pos_2008_ha > 0) return `São ${haTxt(im.desmatamento_pos_2008_ha)} desmatados depois de 2008.`;
   if (id === 'embargo' && g.embargo) return `A área embargada tem ${haTxt(areaGeoHa(g.embargo))}.`;
   if (id === 'sobreposicao' && g.sobreposicao) return `A parte que entra no outro CAR tem cerca de ${haTxt(areaGeoHa(g.sobreposicao))}.`;
@@ -2270,12 +2337,31 @@ function explicarItemCar(res, id) {
   $('#ciVolta').onclick = () => mostrarCar(res);
 }
 
+/* Voz do "Ouvir". O iPhone lista primeiro as vozes Eloquence (Eddy, Flo...), que são robóticas: pegar a primeira voz em português dá errado. */
+const VOZ_RUIM = /eloquence|speech\.synthesis\.voice/i, VOZ_RUIM_NOME = /^(eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley)\b/i;
+function notaVoz(v) { // maior é melhor; negativa não serve
+  const id = `${v.voiceURI || ''} ${v.name || ''}`, l = (v.lang || '').toLowerCase().replace('_', '-');
+  if (!/^pt\b/.test(l) || VOZ_RUIM.test(id) || VOZ_RUIM_NOME.test(v.name || '')) return -1;
+  const local = v.localService !== false;
+  if (!local && !navigator.onLine) return -1;
+  const q = /super-?compact/i.test(id) ? 0 : /premium|natural|neural/i.test(id) ? 4 : /enhanced|aprimorad/i.test(id) ? 3 : 1;
+  return (l === 'pt-pt' ? 0 : 100) + (local ? 10 : 0) + q + (/luciana/i.test(id) ? 0.5 : 0); // Brasil antes de Portugal; a voz do aparelho antes da que depende de internet
+}
+function melhorVoz(vozes) {
+  const l = [...vozes].map((v) => [notaVoz(v), v]).filter((x) => x[0] >= 0).sort((a, b) => b[0] - a[0]);
+  const temBrasil = [...vozes].some((v) => /^pt[-_]br/i.test(v.lang || ''));
+  return l.length && (l[0][0] >= 100 || !temBrasil) ? l[0][1] : null; // sem voz boa do Brasil na lista, o sistema escolhe pelo idioma
+}
+// siglas de medida por extenso, senão a voz soletra
+const UNID = { ha: ['hectare', 'hectares'], m: ['metro', 'metros'], cm: ['centímetro', 'centímetros'], km: ['quilômetro', 'quilômetros'] };
+const paraVoz = (t) => String(t).replace(/±\s*/g, 'mais ou menos ').replace(/(\d[\d.,]*)\s?(ha|cm|km|m)(?![\p{L}\d²³/])/gu, (_, n, u) => `${n} ${UNID[u][/^[01](,\d+)?$/.test(n) ? 0 : 1]}`);
+if ('speechSynthesis' in window) speechSynthesis.getVoices(); // pede a lista cedo: ela chega com atraso
 function falar(txt) {
   if (!('speechSynthesis' in window)) return toast('Este aparelho não tem leitura em voz alta.');
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(txt); u.lang = 'pt-BR'; u.rate = 0.95;
-  const v = speechSynthesis.getVoices().find((x) => x.lang && x.lang.toLowerCase().startsWith('pt'));
-  if (v) u.voice = v;
+  const u = new SpeechSynthesisUtterance(paraVoz(txt)); u.lang = 'pt-BR'; u.rate = 0.95;
+  const v = melhorVoz(speechSynthesis.getVoices());
+  if (v) { u.voice = v; u.lang = v.lang.replace('_', '-'); }
   speechSynthesis.speak(u);
 }
 
@@ -2460,7 +2546,7 @@ function conferencia(f) {
     const pc = rl / areaHa * 100;
     if (peq) add(suprimiu ? 'atencao' : 'ok', 'Reserva Legal desenhada', `${haTxt(rl)}, ${fmt(pc, 1)}% do imóvel. ${suprimiu ? TXT_ART67_SUPRESSAO : TXT_ART67}`);
     else add(pc >= 80 ? 'ok' : 'atencao', 'Reserva Legal desenhada', `${haTxt(rl)}, ${fmt(pc, 1)}% do imóvel. Em área de floresta na Amazônia Legal a lei pede 80%; com zoneamento (ZEE) pode cair para 50%. ${carUlt?.imovel?.modulos_fiscais && s?.mesmoImovel ? '' : 'Imóvel de até 4 módulos fiscais tem regra própria (art. 67). '}Confira a regra do seu município.`);
-  } else if (carUlt?.imovel?.rl_deficit_ha > 0) add('atencao', 'Reserva Legal', `A consulta indica que faltam ${haTxt(carUlt.imovel.rl_deficit_ha)} de Reserva Legal. Desenhe a RL com a classe "Reserva Legal".`);
+  } else if (s?.mesmoImovel && carUlt?.imovel?.rl_diferenca_80_ha > 0.01 * carUlt.imovel.area_ha) add('atencao', 'Reserva Legal', `No CAR, a Reserva Legal declarada fica ${haTxt(carUlt.imovel.rl_diferenca_80_ha)} abaixo de 80% do imóvel. Confira com um técnico se falta mata ou se é a declaração. Desenhe a RL com a classe "Reserva Legal".`);
   else if (peq) add('atencao', 'Reserva Legal', `Nenhum polígono marcado como Reserva Legal neste trabalho. ${suprimiu ? TXT_ART67_SUPRESSAO : TXT_ART67} Se havia vegetação nessa data, desenhe e marque a classe.`);
   else add('atencao', 'Reserva Legal', 'Nenhum polígono marcado como Reserva Legal neste trabalho. Se for cadastrar a RL, desenhe e marque a classe.');
   add(app > 0 ? 'ok' : 'atencao', 'APP de rios e nascentes', app > 0 ? `${haTxt(app)} de APP marcada neste trabalho.` : 'Nenhuma APP marcada. Se houver rio, igarapé ou nascente no imóvel, gere a faixa de APP pela margem.');
@@ -2895,10 +2981,14 @@ $('#btnLocate').onclick = () => { S.follow = true; if (S.gps) map.setView([S.gps
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('#btnInstall').classList.remove('hidden'); });
-if (!standalone && /iphone|ipad|ipod/i.test(navigator.userAgent)) $('#btnInstall').classList.remove('hidden');
+if (!standalone && ehIOS) $('#btnInstall').classList.remove('hidden');
 $('#btnInstall').onclick = async () => {
   if (installEvt) { installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('#btnInstall').classList.add('hidden'); return; }
   const inApp = /Instagram|FBAN|FBAV|WhatsApp|Line\//i.test(navigator.userAgent);
+  if (!ehIOS) return openSheet(`<h2>Instalar o app</h2>
+    ${inApp ? '<div class="warn">Você abriu dentro de outro app. Procure a opção de abrir no navegador, como o <b>Chrome</b>.</div>' : ''}
+    <p>1. No <b>Chrome</b>, toque nos <b>três pontinhos</b>, ao lado do endereço.<br>2. Toque em <b>Instalar e criar atalho</b> e em <b>Instalar</b>. Em versões mais antigas, o nome pode ser <b>Adicionar à tela inicial</b>.<br>3. Siga o que aparecer na tela.</p>
+    <p>Se você já instalou, feche o navegador e abra pelo ícone do Rumo. Funciona sem internet e os dados ficam só no seu celular.</p>`);
   openSheet(`<h2>Instalar no iPhone</h2>
     ${inApp ? '<div class="warn">Você abriu dentro de outro app. Toque em ••• e escolha <b>Abrir no navegador</b> (Safari).</div>' : ''}
     <p>1. No <b>Safari</b>, toque em <b>Compartilhar</b> (quadrado com seta).<br>2. Toque em <b>Adicionar à Tela de Início</b>.<br>3. Toque em <b>Adicionar</b>.</p>
